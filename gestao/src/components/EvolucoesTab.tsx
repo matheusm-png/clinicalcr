@@ -11,6 +11,23 @@ export default function EvolucoesTab({ pacienteId, autor }: { pacienteId: number
   const [lista, setLista] = useState<Evolucao[]>([]);
   const [texto, setTexto] = useState("");
   const [salvando, setSalvando] = useState(false);
+  // Edição de uma evolução (a versão anterior fica guardada no histórico)
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editTexto, setEditTexto] = useState("");
+  const [verHist, setVerHist] = useState<number | null>(null);
+
+  const salvarEdicao = async (e: Evolucao) => {
+    if (!editTexto.trim() || e.id == null) return;
+    if (editTexto.trim() === e.texto) { setEditId(null); return; }
+    try {
+      await DB.evolucoes.editar(e.id, editTexto.trim(), autor);
+      setEditId(null);
+      await load();
+      showToast("Evolução corrigida. A versão anterior ficou guardada no histórico.", "success");
+    } catch {
+      showToast("Não foi possível salvar a correção.", "error");
+    }
+  };
 
   // Gravação de voz
   const [gravando, setGravando] = useState(false);
@@ -135,14 +152,57 @@ export default function EvolucoesTab({ pacienteId, autor }: { pacienteId: number
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                 <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 600 }}>
                   {e.criadoEm ? new Date(e.criadoEm).toLocaleString("pt-BR") : ""}{e.autor ? ` · ${e.autor}` : ""}
+                  {e.editadoEm && (
+                    <span style={{ fontWeight: 500 }}>
+                      {" "}· editada em {new Date(e.editadoEm).toLocaleString("pt-BR")}{e.editadoPor ? ` por ${e.editadoPor}` : ""}
+                    </span>
+                  )}
                 </span>
+                <span style={{ display: "flex", gap: 6 }}>
+                {editId !== e.id && (
+                  <button className="btn btn-outline btn-sm" onClick={() => { setEditId(e.id!); setEditTexto(e.texto); }}>Editar</button>
+                )}
                 <button className="icon-btn danger" title="Remover" onClick={() => remover(e)} style={{ width: 28, height: 28 }}>
                   <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: 13, height: 13 }}>
                     <path d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
+                </span>
               </div>
-              <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.5 }}>{e.texto}</div>
+              {editId === e.id ? (
+                <div>
+                  <textarea className="form-control" rows={5} value={editTexto} onChange={(ev) => setEditTexto(ev.target.value)} />
+                  <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+                    <button className="btn btn-outline btn-sm" onClick={() => setEditId(null)}>Cancelar</button>
+                    <button className="btn btn-primary btn-sm" onClick={() => salvarEdicao(e)} disabled={!editTexto.trim()}>Salvar correção</button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.5 }}>{e.texto}</div>
+              )}
+              {(e.historico?.length ?? 0) > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    className="btn btn-outline btn-sm"
+                    style={{ fontSize: 11.5 }}
+                    onClick={() => setVerHist(verHist === e.id ? null : e.id!)}
+                  >
+                    {verHist === e.id ? "Esconder" : `Ver ${e.historico!.length} versão(ões) anterior(es)`}
+                  </button>
+                  {verHist === e.id && (
+                    <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+                      {e.historico!.slice().reverse().map((h, i) => (
+                        <div key={i} style={{ borderLeft: "2px dashed var(--border-solid)", paddingLeft: 10, fontSize: 13, color: "var(--text-muted)" }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 600 }}>
+                            {h.em ? new Date(h.em).toLocaleString("pt-BR") : ""}{h.autor ? ` · ${h.autor}` : ""}
+                          </div>
+                          <div style={{ whiteSpace: "pre-wrap" }}>{h.texto}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>
