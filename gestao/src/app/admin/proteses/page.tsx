@@ -6,9 +6,10 @@ import { Protese, Paciente, StatusProtese } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
+import { hojeISO } from "@/lib/datas";
 
 const brl = (v: number) => (v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const hoje = () => new Date().toISOString().split("T")[0];
+const hoje = hojeISO;
 const fmtData = (s?: string) => (s ? new Date(s + "T00:00:00").toLocaleDateString("pt-BR") : "—");
 
 const STAGES: { key: StatusProtese; label: string; cor: string }[] = [

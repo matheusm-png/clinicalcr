@@ -7,6 +7,7 @@ import { ModeloAnamnese, Paciente } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import SignaturePad, { SignaturePadHandle } from "@/components/SignaturePad";
+import { hojeISO } from "@/lib/datas";
 
 function PreencherModelo() {
   const router = useRouter();
@@ -49,7 +50,7 @@ function PreencherModelo() {
         respostas: { ...respostas, _modelo: modelo.nome, ...(u?.nome ? { _autor: u.nome } : {}) },
         assinatura,
         status: "Assinado",
-        data: new Date().toISOString().split("T")[0],
+        data: hojeISO(),
       });
       showToast("Anamnese salva.", "success");
       router.push(`/admin/prontuario?id=${paciente.id}`);

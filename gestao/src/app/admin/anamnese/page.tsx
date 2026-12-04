@@ -14,8 +14,8 @@ import {
   FICHA_SAUDE_TODAS, FICHA_DOENCAS, FICHA_GERAL, FICHA_TEXTO_LIVRE, FICHA_COMPLEMENTAR,
   rotuloFicha, type PerguntaSaude,
 } from "@/lib/fichaSaude";
+import { hojeISO } from "@/lib/datas";
 
-const hojeISO = () => new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd no fuso local
 
 // Uma pergunta sim/não da ficha, com o campo "Qual(is)?" que aparece ao marcar Sim.
 // Fica fora do componente da página de propósito: se fosse declarada dentro, o React

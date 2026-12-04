@@ -8,6 +8,7 @@ import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
 import { situacaoValidade, imprimirRelatorioEstoque } from "@/lib/estoque/visa";
+import { hojeISO } from "@/lib/datas";
 
 export default function EstoquePage() {
   const { showToast, confirm } = useToast();
@@ -117,7 +118,7 @@ export default function EstoquePage() {
     setSelectedItem(item);
     setMovTipo("entrada");
     setMovQtd("");
-    setMovData(new Date().toISOString().split("T")[0]);
+    setMovData(hojeISO());
     setMovMotivo("");
     setIsMovModalOpen(true);
   };

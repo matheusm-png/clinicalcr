@@ -90,6 +90,7 @@ export interface TransacaoFinanceira {
   serieTotal?: number; // vazio na série sem fim
   serieSemFim?: boolean; // migration 0037: renova sozinha, sempre 12 meses à frente
   parcelaId?: number; // migration 0038: gerado pelo pagamento de uma parcela de paciente
+  parcelaConciliadaId?: number; // migration 0042: linha da planilha que é o pagamento desta parcela
   criadoEm?: string;
 }
 

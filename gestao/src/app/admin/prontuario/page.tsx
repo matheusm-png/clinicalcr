@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { FORMAS_PAGAMENTO, parcelasValidas } from "@/lib/dinheiro";
 import { DB, usuarioAtual, dataProcedimento, nomeNormalizado, camposAlterados } from "@/lib/db";
 import { Paciente, Procedimento, Anamnese, Profissional, ModeloAnamnese, ProcedimentoCatalogo, Orcamento, ContaReceber, Agendamento } from "@/lib/types";
 import Topbar from "@/components/Topbar";
@@ -17,8 +18,9 @@ import EnviarLinkPacienteModal from "@/components/EnviarLinkPacienteModal";
 import EvolucoesTab from "@/components/EvolucoesTab";
 import AnexosTab from "@/components/AnexosTab";
 import DocumentosTab from "@/components/DocumentosTab";
+import { hojeISO } from "@/lib/datas";
 
-const hojeLocalISO = () => new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd no fuso local
+const hojeLocalISO = hojeISO; // data da clínica (fuso de Brasília)
 
 // Data ISO (ou timestamp) → dd/mm/aaaa. O "T00:00:00" força leitura no fuso
 // local: sem ele o ISO puro é lido como UTC e a data volta um dia.
@@ -42,7 +44,7 @@ const dataBR = (iso?: string) => {
 };
 
 // Formas de pagamento aceitas na clínica (mesma lista do Financeiro).
-const FORMAS_PAGAMENTO = ["PIX", "Cartão de Crédito", "Cartão de Débito", "Dinheiro", "Boleto"];
+
 
 // Um item do formulário de procedimento. Num atendimento com várias coisas
 // (ex.: três restaurações no mesmo dia) cada item vira um registro próprio,
@@ -466,7 +468,8 @@ function ProntuarioContent() {
   // Financeiro do paciente (derivado das parcelas das contas a receber)
   const brl = (v: number) => (v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const hojeISO = hojeLocalISO(); // data local (toISOString é UTC e vira o dia seguinte à noite)
-  const parcelasPac = contasPac.flatMap((c) => c.parcelas ?? []);
+  // Mesma regra de A Receber: paga conta sempre; em aberto só de cobrança não cancelada.
+  const parcelasPac = parcelasValidas(contasPac);
   const finRecebido = parcelasPac.filter((p) => p.pago).reduce((s, p) => s + p.valor, 0);
   const finAberto = parcelasPac.filter((p) => !p.pago).reduce((s, p) => s + p.valor, 0);
   const finAtrasado = parcelasPac

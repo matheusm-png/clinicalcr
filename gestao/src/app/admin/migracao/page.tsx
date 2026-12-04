@@ -6,6 +6,7 @@ import { DB } from "@/lib/db";
 import { Paciente, TransacaoFinanceira, Agendamento } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
+import { hojeISO } from "@/lib/datas";
 
 type Entidade = "pacientes" | "financeiro" | "agendamentos";
 
@@ -118,7 +119,7 @@ export default function MigracaoPage() {
           descricao,
           valor,
           categoria: iCat >= 0 ? col[iCat] || "Geral" : "Geral",
-          data: iData >= 0 ? parseData(col[iData] ?? "") || new Date().toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
+          data: iData >= 0 ? parseData(col[iData] ?? "") || hojeISO() : hojeISO(),
           status: /pend|aberto|a receber|a pagar/.test(statusRaw) ? "pendente" : "pago",
           formaPagto: iForma >= 0 ? col[iForma] || undefined : undefined,
         });

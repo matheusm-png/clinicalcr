@@ -199,7 +199,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     if (link.orcamento_id) {
       const { data: o, error: eo } = await admin
         .from("orcamentos")
-        .select("id, paciente_id, status")
+        .select("id, paciente_id, status, desconto")
         .eq("id", link.orcamento_id)
         .eq("paciente_id", link.paciente_id)
         .single();
@@ -227,6 +227,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
           .order("id");
         const orc = {
           id: o.id,
+          desconto: Number(o.desconto) || 0,
           pacienteId: link.paciente_id,
           itens: (itens ?? []).map((it) => ({
             descricao: it.descricao,

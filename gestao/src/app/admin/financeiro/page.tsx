@@ -2,17 +2,22 @@
 
 import { useEffect, useState } from "react";
 import { DB } from "@/lib/db";
-import { TransacaoFinanceira } from "@/lib/types";
+import { TransacaoFinanceira, ContaReceber } from "@/lib/types";
+import { entradasNoPeriodo, FORMAS_PAGAMENTO } from "@/lib/dinheiro";
 import Topbar from "@/components/Topbar";
+import SemAcessoCaixa, { useVeCaixa } from "@/components/SemAcessoCaixa";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
 import { MAX_PARCELAS, MESES_A_FRENTE_SEM_FIM, datasMensais } from "@/lib/recorrencia";
+import { hojeISO } from "@/lib/datas";
 
 const fmtData = (iso: string) => iso.split("-").reverse().join("/");
 
 export default function FinanceiroPage() {
   const { showToast, confirm } = useToast();
+  const veCaixa = useVeCaixa(); // secretária não vê o caixa (04/12/2026)
   const [transactions, setTransactions] = useState<TransacaoFinanceira[]>([]);
+  const [contas, setContas] = useState<ContaReceber[]>([]);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState(""); // "" | "receita" | "despesa"
   const [statusFilter, setStatusFilter] = useState(""); // "" | "pago" | "pendente"
@@ -42,7 +47,8 @@ export default function FinanceiroPage() {
   }, []);
 
   const loadData = async () => {
-    const lista = await DB.financeiro.list();
+    const [lista, cts] = await Promise.all([DB.financeiro.list(), DB.contas.list()]);
+    setContas(cts);
     // Série sem fim: completa até 12 meses à frente antes de mostrar.
     const criadas = await DB.financeiro.renovarSemFim(lista);
     setTransactions(criadas > 0 ? await DB.financeiro.list() : lista);
@@ -53,7 +59,7 @@ export default function FinanceiroPage() {
     setDescricao("");
     setValor("");
     setCategoria("Estética");
-    setData(new Date().toISOString().split("T")[0]);
+    setData(hojeISO());
     setStatus("pago");
     setFormaPagto("PIX");
     setRecorrente(false);
@@ -187,34 +193,21 @@ export default function FinanceiroPage() {
     const matchesTipo = !typeFilter || t.tipo === typeFilter;
     const matchesStatus = !statusFilter || t.status === statusFilter;
 
-    let matchesMonth = true;
-    if (monthFilter) {
-      const [year, month] = monthFilter.split("-");
-      const tDate = new Date(t.data);
-      matchesMonth =
-        tDate.getFullYear() === parseInt(year) && String(tDate.getMonth() + 1).padStart(2, "0") === month;
-    }
+    // Compara o texto 'yyyy-mm' direto. new Date("2026-12-01") é meia-noite em
+    // Londres = 30/11 às 21h no Brasil: o lançamento do dia 1º caía no mês anterior.
+    const matchesMonth = !monthFilter || (t.data || "").slice(0, 7) === monthFilter;
 
     return matchesSearch && matchesTipo && matchesStatus && matchesMonth;
   });
 
   // Cálculos do resumo baseados no filtro de período (monthFilter)
-  const transactionsOfPeriod = transactions.filter((t) => {
-    if (!monthFilter) return true;
-    const [year, month] = monthFilter.split("-");
-    const tDate = new Date(t.data);
-    return tDate.getFullYear() === parseInt(year) && String(tDate.getMonth() + 1).padStart(2, "0") === month;
-  });
+  // Totais pela regra única (lib/dinheiro.ts): os mesmos do Dashboard e dos Relatórios.
+  const resumo = entradasNoPeriodo(transactions, contas, monthFilter ? { mes: monthFilter } : {});
+  const totalReceita = resumo.total;
+  const totalDespesa = resumo.saidas;
+  const saldo = resumo.saldo;
 
-  const totalReceita = transactionsOfPeriod
-    .filter((t) => t.tipo === "receita" && t.status === "pago")
-    .reduce((sum, item) => sum + item.valor, 0);
-
-  const totalDespesa = transactionsOfPeriod
-    .filter((t) => t.tipo === "despesa" && t.status === "pago")
-    .reduce((sum, item) => sum + item.valor, 0);
-
-  const saldo = totalReceita - totalDespesa;
+  if (veCaixa === false) return (<><Topbar title="Financeiro" /><SemAcessoCaixa /></>);
 
   return (
     <>
@@ -235,6 +228,11 @@ export default function FinanceiroPage() {
             <div className="fin-card-val" style={{ color: "var(--success)", fontSize: 24, fontWeight: 800 }}>
               R$ {totalReceita.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
             </div>
+            {resumo.historico > 0 && (
+              <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 4 }}>
+                inclui R$ {resumo.historico.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} do histórico das fichas (antes de 2026)
+              </div>
+            )}
           </div>
           <div className="fin-card" style={{ borderColor: "var(--danger)", borderLeftWidth: 4, background: "white", padding: "16px 20px", borderRadius: "var(--radius-lg)" }}>
             <div className="fin-card-label" style={{ fontSize: 11, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: 4 }}>Total Despesas</div>
@@ -506,13 +504,7 @@ export default function FinanceiroPage() {
                   <div className="form-group">
                     <label className="form-label">Forma de Pagamento</label>
                     <select className="form-control" value={formaPagto} onChange={(e) => setFormaPagto(e.target.value)}>
-                      <option value="PIX">PIX</option>
-                      <option value="Cartão de Crédito">Cartão de Crédito</option>
-                      <option value="Cartão de Débito">Cartão de Débito</option>
-                      <option value="Dinheiro">Dinheiro</option>
-                      <option value="Boleto">Boleto Bancário</option>
-                      <option value="InfinitePay">InfinitePay</option>
-                      <option value="Descontado">Descontado</option>
+                      {FORMAS_PAGAMENTO.map((f) => <option key={f} value={f}>{f}</option>)}
                     </select>
                   </div>
                 </div>

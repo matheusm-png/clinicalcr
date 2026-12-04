@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { parcelaForaDoCaixa } from "@/lib/caixa";
+import { entradasNoPeriodo, aReceber as calcAReceber, parcelasValidas } from "@/lib/dinheiro";
+import { hojeISO, diaDe } from "@/lib/datas";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { DB } from "@/lib/db";
+import { DB, dataProcedimento } from "@/lib/db";
 import { Paciente, Agendamento, TransacaoFinanceira, ContaReceber, Protese, ItemEstoque, Procedimento, Orcamento } from "@/lib/types";
 import Topbar from "@/components/Topbar";
+import { useVeCaixa } from "@/components/SemAcessoCaixa";
 import EmptyState from "@/components/EmptyState";
 import { ABRIR_ASSISTENTE_EVENT } from "@/components/AssistenteFlutuante";
 
@@ -17,7 +19,7 @@ const brl = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { minimumFra
 // 'yyyy-mm-dd' em horário local (consistente com a coluna `data` da agenda).
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const hoje = () => ymd(new Date());
+const hoje = hojeISO;
 const ymKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 // Aceita 'yyyy-mm-dd' ou timestamp ISO; retorna Date local ou null.
 const paraData = (s?: string): Date | null => {
@@ -93,6 +95,7 @@ function BarLinha({ label, cor, valor, max, texto }: { label: string; cor: strin
 
 export default function DashboardPage() {
   const router = useRouter();
+  const veCaixa = useVeCaixa(); // secretária não vê o caixa (04/12/2026)
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
   const [agendamentos, setAgendamentos] = useState<Agendamento[]>([]);
   const [financeiro, setFinanceiro] = useState<TransacaoFinanceira[]>([]);
@@ -130,23 +133,22 @@ export default function DashboardPage() {
     const agora = new Date();
     const ymAtual = ymKey(agora);
     const ymAnterior = ymKey(new Date(agora.getFullYear(), agora.getMonth() - 1, 1));
-    const noMes = (s: string | undefined, ym: string) => { const d = paraData(s); return !!d && ymKey(d) === ym; };
+    // Mês de uma data pura ou de um timestamp, sempre no fuso da clínica.
+    const noMes = (s: string | undefined, ym: string) => (diaDe(s) ?? "").slice(0, 7) === ym;
 
     // Últimos 6 meses (mais antigo → atual)
     const meses: string[] = [];
     for (let i = 5; i >= 0; i--) meses.push(ymKey(new Date(agora.getFullYear(), agora.getMonth() - i, 1)));
 
-    // ── Entradas por mês: caixa + parcelas pagas antes de 2026 (ver lib/caixa.ts;
-    // as de 2026 em diante já estão no caixa e não podem contar duas vezes).
-    const parcelas = contas.filter((c) => c.status !== "cancelada").flatMap((c) => c.parcelas ?? []);
-    const entradasMes = (ym: string) => {
-      const rec = financeiro.filter((f) => f.tipo === "receita" && f.status === "pago" && noMes(f.data, ym)).reduce((s, f) => s + f.valor, 0);
-      const par = parcelas.filter((p) => parcelaForaDoCaixa(p) && noMes(p.pagoEm, ym)).reduce((s, p) => s + p.valor, 0);
-      return rec + par;
-    };
-    const saidasMes = (ym: string) => financeiro.filter((f) => f.tipo === "despesa" && f.status === "pago" && noMes(f.data, ym)).reduce((s, f) => s + f.valor, 0);
+    // ── Entradas por mês: regra única (lib/dinheiro.ts) — a mesma do Financeiro
+    // e dos Relatórios: caixa + histórico das fichas anterior a 2026.
+    const parcelas = parcelasValidas(contas);
+    const entradasMes = (ym: string) => entradasNoPeriodo(financeiro, contas, { mes: ym }).total;
+    const saidasMes = (ym: string) => entradasNoPeriodo(financeiro, contas, { mes: ym }).saidas;
 
     const fluxo = meses.map((ym) => ({ ym, entradas: entradasMes(ym), saidas: saidasMes(ym) }));
+    const conc = entradasNoPeriodo(financeiro, contas, {});
+    const aConciliar = conc.aConciliar, aConciliarQtd = conc.aConciliarQtd;
     const entradasAtual = entradasMes(ymAtual);
     const entradasAnt = entradasMes(ymAnterior);
     const saidasAtual = saidasMes(ymAtual);
@@ -158,9 +160,10 @@ export default function DashboardPage() {
     const novosAnt = pacientes.filter((p) => noMes(p.criadoEm, ymAnterior)).length;
 
     // ── A Receber / aging
-    const aReceber = parcelas.filter((p) => !p.pago).reduce((s, p) => s + p.valor, 0);
-    const parcelasAtrasadas = parcelas.filter((p) => !p.pago && p.vencimento && p.vencimento < hojeIso);
-    const emAtraso = parcelasAtrasadas.reduce((s, p) => s + p.valor, 0);
+    const rec = calcAReceber(contas, hojeIso);
+    const aReceber = rec.aberto;
+    const parcelasAtrasadas = rec.parcelasAtrasadas;
+    const emAtraso = rec.atrasado;
     const aging = { aVencer: 0, d1_30: 0, d31_60: 0, d60: 0 };
     parcelas.filter((p) => !p.pago && p.vencimento).forEach((p) => {
       const venc = paraData(p.vencimento)!;
@@ -197,7 +200,8 @@ export default function DashboardPage() {
     const agSemana = porDia.reduce((s, d) => s + d.total, 0);
 
     // ── Produção (procedimentos concluídos no mês)
-    const procMes = procedimentos.filter((p) => p.status === "Concluído" && noMes(p.criadoEm, ymAtual));
+    // Pela data do ATENDIMENTO (não a da digitação) — igual a Relatórios e Comissões.
+    const procMes = procedimentos.filter((p) => p.status === "Concluído" && noMes(dataProcedimento(p), ymAtual));
     const producaoTotal = procMes.reduce((s, p) => s + (p.custo || 0), 0);
     const ticketMedio = procMes.length > 0 ? producaoTotal / procMes.length : 0;
     const procPendentes = procedimentos.filter((p) => p.status === "Pendente").length;
@@ -227,7 +231,7 @@ export default function DashboardPage() {
     const estoqueBaixo = estoque.filter((i) => i.quantidade <= i.minimo).length;
 
     return {
-      fluxo, entradasAtual, entradasAnt, saidasAtual, saldoAtual,
+      fluxo, entradasAtual, entradasAnt, saidasAtual, saldoAtual, aConciliar, aConciliarQtd,
       pacientesAtivos, novosMes, novosAnt,
       aReceber, emAtraso, parcelasAtrasadas, aging,
       compareceu, faltou, baseComp, taxaComp, compAnt,
@@ -271,8 +275,11 @@ export default function DashboardPage() {
 
   // Contas a pagar: despesas pendentes (a data é o vencimento).
   const hojeIso = hoje();
+  // Só o que vence até o fim deste mês: as recorrências geram 12 meses à frente
+  // e somar tudo dava um "a pagar" irreal.
+  const fimDoMes = `${hojeIso.slice(0, 7)}-31`;
   const contasPagar = financeiro
-    .filter((f) => f.tipo === "despesa" && f.status === "pendente")
+    .filter((f) => f.tipo === "despesa" && f.status === "pendente" && (f.data || "") <= fimDoMes)
     .sort((a, b) => (a.data || "").localeCompare(b.data || ""));
   const pagarTotal = contasPagar.reduce((s, f) => s + f.valor, 0);
   const pagarVencidas = contasPagar.filter((f) => f.data && f.data < hojeIso);
@@ -291,7 +298,12 @@ export default function DashboardPage() {
   };
 
   const alertas = [
-    pagarVencidas.length > 0 && {
+    veCaixa !== false && m.aConciliarQtd > 0 && {
+      href: "/admin/conciliacao", cor: "var(--warning)",
+      titulo: `${m.aConciliarQtd} pagamento${m.aConciliarQtd === 1 ? "" : "s"} de ficha a conciliar`, sub: `${brl(m.aConciliar)} de 2026 sem par na planilha (fora dos totais)`,
+      d: "M7 7h10M7 7l3-3M7 7l3 3M17 17H7M17 17l-3-3M17 17l-3 3",
+    },
+    veCaixa !== false && pagarVencidas.length > 0 && {
       href: "/admin/financeiro", cor: "var(--danger)",
       titulo: `${brl(pagarVencidasTotal)} a pagar vencido`, sub: `${pagarVencidas.length} conta${pagarVencidas.length === 1 ? "" : "s"} de despesa vencida${pagarVencidas.length === 1 ? "" : "s"}`,
       d: "M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6",
@@ -358,6 +370,7 @@ export default function DashboardPage() {
 
         {/* Cards de Métricas (mês atual + tendência) */}
         <div className="stats-grid">
+        {veCaixa !== false && (
           <div className="stat-card">
             <div className="stat-icon" style={{ background: "linear-gradient(135deg, #10B981 0%, #059669 100%)" }}>
               <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
@@ -371,6 +384,7 @@ export default function DashboardPage() {
               <div style={{ marginTop: 4 }}><Trend atual={m.entradasAtual} anterior={m.entradasAnt} /></div>
             </div>
           </div>
+        )}
 
           <div className="stat-card">
             <div className="stat-icon">
@@ -465,6 +479,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Contas a pagar */}
+        {veCaixa !== false && (
           <div className="card" style={{ borderLeft: "4px solid var(--danger)", padding: "16px 20px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <span style={{ fontSize: 20 }} aria-hidden>💸</span>
@@ -515,6 +530,7 @@ export default function DashboardPage() {
               </>
             )}
           </div>
+        )}
         </div>
 
         {/* Precisa de atenção */}
@@ -546,6 +562,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Fluxo de caixa — últimos 6 meses */}
+        {veCaixa !== false && (
         <div className="card" style={{ marginBottom: 24 }}>
           <div className="card-header">
             <h3 className="card-title">Fluxo de caixa · últimos 6 meses</h3>
@@ -587,6 +604,7 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Produção + Funil de orçamentos */}
         <div className="dashboard-cols" style={{ marginBottom: 24 }}>
