@@ -23,6 +23,8 @@ export default function ConfigPage() {
 
   // Novo medicamento (inline)
   const [medNome, setMedNome] = useState("");
+  const [medEditId, setMedEditId] = useState<number | null>(null); // editando um medicamento existente
+  const [marcEditId, setMarcEditId] = useState<number | null>(null); // editando um marcador existente
   const [medPosologia, setMedPosologia] = useState("");
   const [salvandoMed, setSalvandoMed] = useState(false);
 
@@ -76,10 +78,11 @@ export default function ConfigPage() {
     if (!medNome.trim()) return showToast("Informe o nome do medicamento.", "error");
     setSalvandoMed(true);
     try {
-      await DB.medicamentos.save({ nome: medNome.trim(), posologia: medPosologia.trim(), ativo: true });
+      await DB.medicamentos.save({ ...(medEditId ? { id: medEditId } : {}), nome: medNome.trim(), posologia: medPosologia.trim(), ativo: true });
       setMedNome(""); setMedPosologia("");
       await load();
-      showToast("Medicamento adicionado.", "success");
+      showToast(medEditId ? "Medicamento atualizado." : "Medicamento adicionado.", "success");
+      setMedEditId(null);
     } catch {
       showToast("Não foi possível adicionar.", "error");
     } finally {
@@ -138,10 +141,11 @@ export default function ConfigPage() {
     if (!mNome.trim()) return showToast("Informe o nome do marcador.", "error");
     setSalvandoM(true);
     try {
-      await DB.marcadores.save({ nome: mNome.trim(), cor: mCor, ativo: true });
+      await DB.marcadores.save({ ...(marcEditId ? { id: marcEditId } : {}), nome: mNome.trim(), cor: mCor, ativo: true });
       setMNome(""); setMCor(CORES[4]);
       await load();
-      showToast("Marcador adicionado.", "success");
+      showToast(marcEditId ? "Marcador atualizado." : "Marcador adicionado.", "success");
+      setMarcEditId(null);
     } catch {
       showToast("Não foi possível adicionar o marcador.", "error");
     } finally {
@@ -191,15 +195,18 @@ export default function ConfigPage() {
       setSalvandoP(false);
     }
   };
-  const removerProfissional = async (p: Profissional) => {
+  // Remover apagava o vínculo do profissional em todos os procedimentos e
+  // consultas (a comissão histórica sumia). Agora inativa: some das listas de
+  // escolha, mas o histórico continua no nome dele(a).
+  const alternarAtivoProfissional = async (p: Profissional) => {
     if (p.id == null) return;
-    if (!(await confirm(`Remover "${p.nome}"? As consultas dele(a) ficarão sem profissional.`, { danger: true, okLabel: "Remover" }))) return;
+    if (p.ativo && !(await confirm(`Inativar "${p.nome}"? Sai das listas de agenda e procedimento; o histórico e as comissões continuam no nome dele(a).`, { okLabel: "Inativar" }))) return;
     try {
-      await DB.profissionais.remove(p.id);
+      await DB.profissionais.save({ ...p, ativo: !p.ativo });
       await load();
-      showToast("Profissional removido.", "success");
+      showToast(p.ativo ? "Profissional inativado." : "Profissional reativado.", "success");
     } catch {
-      showToast("Não foi possível remover.", "error");
+      showToast("Não foi possível atualizar.", "error");
     }
   };
 
@@ -468,7 +475,8 @@ export default function ConfigPage() {
                     ))}
                   </div>
                 </div>
-                <button className="btn btn-primary btn-sm" onClick={adicionarMarcador} disabled={salvandoM}>+ Adicionar</button>
+                <button className="btn btn-primary btn-sm" onClick={adicionarMarcador} disabled={salvandoM}>{marcEditId ? "Salvar alteração" : "+ Adicionar"}</button>
+                {marcEditId && <button className="btn btn-outline btn-sm" onClick={() => { setMarcEditId(null); setMNome(""); setMCor(CORES[4]); }}>Cancelar</button>}
               </div>
               {marcadores.length === 0 ? (
                 <p style={{ padding: "0 16px 20px", color: "var(--text-muted)", fontSize: 13 }}>Nenhum marcador cadastrado.</p>
@@ -488,6 +496,7 @@ export default function ConfigPage() {
                           <td style={{ color: "var(--text-muted)", fontSize: 12 }}>{m.cor}</td>
                           <td>
                             <button className="btn btn-outline btn-sm" style={{ color: "var(--danger)", borderColor: "rgba(239,68,68,0.2)" }} onClick={() => removerMarcador(m)}>Remover</button>
+                            <button className="btn btn-outline btn-sm" onClick={() => { setMarcEditId(m.id!); setMNome(m.nome); setMCor(m.cor); }}>Editar</button>
                           </td>
                         </tr>
                       ))}
@@ -551,7 +560,8 @@ export default function ConfigPage() {
                 <label className="form-label">Posologia</label>
                 <input className="form-control" value={medPosologia} placeholder="Ex.: 1 cápsula de 8/8h por 7 dias" onChange={(e) => setMedPosologia(e.target.value)} />
               </div>
-              <button className="btn btn-primary btn-sm" onClick={adicionarMedicamento} disabled={salvandoMed}>+ Adicionar</button>
+              <button className="btn btn-primary btn-sm" onClick={adicionarMedicamento} disabled={salvandoMed}>{medEditId ? "Salvar alteração" : "+ Adicionar"}</button>
+              {medEditId && <button className="btn btn-outline btn-sm" onClick={() => { setMedEditId(null); setMedNome(""); setMedPosologia(""); }}>Cancelar</button>}
             </div>
             {medicamentos.length === 0 ? (
               <p style={{ padding: "0 16px 20px", color: "var(--text-muted)", fontSize: 13 }}>Nenhum medicamento próprio cadastrado (a base padrão já está disponível no receituário).</p>
@@ -566,6 +576,7 @@ export default function ConfigPage() {
                         <td style={{ color: "var(--text-muted)", fontSize: 13 }}>{m.posologia || "—"}</td>
                         <td>
                           <button className="btn btn-outline btn-sm" style={{ color: "var(--danger)", borderColor: "rgba(239,68,68,0.2)" }} onClick={() => removerMedicamento(m)}>Remover</button>
+                          <button className="btn btn-outline btn-sm" onClick={() => { setMedEditId(m.id!); setMedNome(m.nome); setMedPosologia(m.posologia); }}>Editar</button>
                         </td>
                       </tr>
                     ))}
@@ -625,7 +636,7 @@ export default function ConfigPage() {
                         <td>
                           <div style={{ display: "flex", gap: 6 }}>
                             <button className="btn btn-outline btn-sm" onClick={() => abrirEditarProf(p)}>Editar</button>
-                            <button className="btn btn-outline btn-sm" style={{ color: "var(--danger)", borderColor: "rgba(239,68,68,0.2)" }} onClick={() => removerProfissional(p)}>Remover</button>
+                            <button className="btn btn-outline btn-sm" style={{ color: "var(--danger)", borderColor: "rgba(239,68,68,0.2)" }} onClick={() => alternarAtivoProfissional(p)}>{p.ativo ? "Inativar" : "Reativar"}</button>
                           </div>
                         </td>
                       </tr>

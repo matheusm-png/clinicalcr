@@ -23,6 +23,7 @@ export default function FinanceiroPage() {
   const [statusFilter, setStatusFilter] = useState(""); // "" | "pago" | "pendente"
   const [monthFilter, setMonthFilter] = useState(""); // YYYY-MM
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editando, setEditando] = useState<TransacaoFinanceira | null>(null); // null = novo
 
   // Form State
   const [tipo, setTipo] = useState<"receita" | "despesa">("receita");
@@ -55,6 +56,7 @@ export default function FinanceiroPage() {
   };
 
   const handleOpenModal = () => {
+    setEditando(null);
     setTipo("receita");
     setDescricao("");
     setValor("");
@@ -69,9 +71,82 @@ export default function FinanceiroPage() {
     setIsModalOpen(true);
   };
 
+  // Editar um lançamento (antes só dava para excluir e lançar de novo).
+  const handleOpenEdit = (t: TransacaoFinanceira) => {
+    if (t.parcelaId != null) {
+      showToast("Este lançamento veio do pagamento de um paciente: corrija pela tela A Receber (lá o caixa acompanha).", "info");
+      return;
+    }
+    setEditando(t);
+    setTipo(t.tipo);
+    setDescricao(t.descricao);
+    setValor(String(t.valor));
+    setCategoria(t.categoria);
+    setData(t.data);
+    setStatus(t.status);
+    setFormaPagto(t.formaPagto || "");
+    setRecorrente(false);
+    setIsModalOpen(true);
+  };
+
+  const marcarPago = async (t: TransacaoFinanceira) => {
+    try {
+      await DB.financeiro.update({ ...t, status: "pago" });
+      await loadData();
+      showToast(t.tipo === "receita" ? "Marcado como recebido." : "Marcado como pago.", "success");
+    } catch {
+      showToast("Não foi possível atualizar.", "error");
+    }
+  };
+
   const handleSave = async () => {
     if (!descricao || !valor || !data) {
       showToast("Preencha todos os campos obrigatórios.", "error");
+      return;
+    }
+
+    if (editando?.id) {
+      const atualizado: TransacaoFinanceira = {
+        ...editando,
+        tipo,
+        descricao,
+        valor: parseFloat(valor),
+        categoria,
+        data,
+        status,
+        formaPagto,
+      };
+      // Série: reajuste (valor, descrição, categoria, forma) pode valer para as próximas.
+      const mudouConteudo =
+        atualizado.valor !== editando.valor ||
+        atualizado.descricao !== editando.descricao ||
+        atualizado.categoria !== editando.categoria ||
+        (atualizado.formaPagto || "") !== (editando.formaPagto || "");
+      let tambemProximas = false;
+      if (editando.serieId && mudouConteudo) {
+        tambemProximas = await confirm(
+          "Este lançamento é de uma série mensal. Aplicar o novo valor/descrição também às próximas parcelas ainda pendentes? (As já pagas não mudam.)",
+          { okLabel: "Esta e as próximas", cancelLabel: "Só esta" },
+        );
+      }
+      try {
+        await DB.financeiro.update(atualizado);
+        let n = 0;
+        if (tambemProximas && editando.serieId) {
+          n = await DB.financeiro.atualizarSerieAPartir(editando.serieId, editando.data, {
+            valor: atualizado.valor,
+            descricao: atualizado.descricao,
+            categoria: atualizado.categoria,
+            formaPagto: atualizado.formaPagto,
+          });
+        }
+        setIsModalOpen(false);
+        setEditando(null);
+        await loadData();
+        showToast(n > 1 ? `Lançamento atualizado (e mais ${n - 1} da série).` : "Lançamento atualizado.", "success");
+      } catch {
+        showToast("Não foi possível salvar a alteração.", "error");
+      }
       return;
     }
 
@@ -380,6 +455,14 @@ export default function FinanceiroPage() {
                         </span>
                       </td>
                       <td style={{ whiteSpace: "nowrap" }}>
+                        {t.status === "pendente" && (
+                          <button className="btn btn-primary btn-sm" style={{ marginRight: 6 }} onClick={() => marcarPago(t)}>
+                            {t.tipo === "receita" ? "Recebido" : "Pago"}
+                          </button>
+                        )}
+                        <button className="btn btn-outline btn-sm" style={{ marginRight: 6 }} onClick={() => handleOpenEdit(t)}>
+                          Editar
+                        </button>
                         <button className="btn btn-outline btn-sm" onClick={() => handleDelete(t.id)}>
                           Remover
                         </button>
@@ -407,7 +490,7 @@ export default function FinanceiroPage() {
           <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setIsModalOpen(false)}>
             <div className="modal">
               <div className="modal-header">
-                <span className="modal-title">Novo Lançamento</span>
+                <span className="modal-title">{editando ? "Editar lançamento" : "Novo Lançamento"}</span>
                 <button className="modal-close" onClick={() => setIsModalOpen(false)}>
                   &times;
                 </button>
@@ -504,6 +587,7 @@ export default function FinanceiroPage() {
                   <div className="form-group">
                     <label className="form-label">Forma de Pagamento</label>
                     <select className="form-control" value={formaPagto} onChange={(e) => setFormaPagto(e.target.value)}>
+                      <option value="">Não informada</option>
                       {FORMAS_PAGAMENTO.map((f) => <option key={f} value={f}>{f}</option>)}
                     </select>
                   </div>
@@ -521,14 +605,14 @@ export default function FinanceiroPage() {
                   </select>
                 </div>
 
-                {/* Recorrência */}
-                <div className="form-group">
+                {/* Recorrência (só ao criar) */}
+                {!editando && <div className="form-group">
                   <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 14 }}>
                     <input type="checkbox" checked={recorrente} onChange={(e) => setRecorrente(e.target.checked)} />
                     <strong>Repetir todo mês</strong>
                     <span style={{ color: "var(--text-muted)", fontSize: 12 }}>(salário, aluguel, mensalidades…)</span>
                   </label>
-                </div>
+                </div>}
                 {recorrente && (
                   <div
                     style={{

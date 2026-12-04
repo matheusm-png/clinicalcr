@@ -29,6 +29,7 @@ import {
   Protese,
   SolicitacaoAgendamento,
   Auditoria,
+  EstoqueMovimento,
 } from "./types";
 import { hojeISO, vencimentosMensais } from "./datas";
 
@@ -535,6 +536,17 @@ const fromAuditoria = (r: any): Auditoria => ({
   criadoEm: r.created_at,
 });
 
+const fromEvolucao = (r: any): Evolucao => ({
+  id: r.id,
+  pacienteId: r.paciente_id,
+  texto: r.texto,
+  autor: r.autor ?? "",
+  editadoEm: r.editado_em ?? undefined,
+  editadoPor: r.editado_por ?? undefined,
+  historico: Array.isArray(r.historico) ? r.historico : [],
+  criadoEm: r.created_at,
+});
+
 const fromDocumento = (r: any): Documento => ({
   id: r.id,
   pacienteId: r.paciente_id,
@@ -784,6 +796,33 @@ export const DB = {
       }
       return (data ?? []).length;
     },
+    // Reajuste da série: muda valor/descrição/categoria/forma desta parcela e das
+    // próximas AINDA PENDENTES (as já pagas são histórico e ficam como estão).
+    // Na série sem fim a renovação copia a última parcela, então o reajuste segue.
+    async atualizarSerieAPartir(
+      serieId: string,
+      aPartirDe: string,
+      patch: Pick<TransacaoFinanceira, "valor" | "descricao" | "categoria" | "formaPagto">,
+    ): Promise<number> {
+      if (semBackend()) return 0;
+      const { data, error } = await sb()
+        .from("transacoes_financeiras")
+        .update({
+          valor: patch.valor,
+          descricao: patch.descricao,
+          categoria: patch.categoria,
+          forma_pagamento: orNull(patch.formaPagto),
+        })
+        .eq("serie_id", serieId)
+        .gte("data", aPartirDe)
+        .eq("status", "pendente")
+        .select("id");
+      if (error) {
+        console.error("[DB] reajustar série:", error.message);
+        throw error;
+      }
+      return (data ?? []).length;
+    },
     // Série sem fim: completa as parcelas até 12 meses à frente de hoje.
     // Chamado ao abrir o Financeiro (sem cron). Recebe a lista já carregada
     // e devolve quantas parcelas criou. Copia valor/descrição/categoria da
@@ -921,6 +960,36 @@ export const DB = {
     get: (id: number | string) => getTable<ItemEstoque>("itens_estoque", fromEstoque, id),
     save: (i: ItemEstoque) => saveTable<ItemEstoque>("itens_estoque", toEstoque, fromEstoque, i),
     remove: (id: number | string) => removeTable("itens_estoque", id),
+    // Entrada/saída: grava a movimentação (data, motivo, quem) e ajusta a
+    // quantidade no banco, numa transação (0043). Devolve a quantidade nova.
+    async movimentar(itemId: number, tipo: "entrada" | "saida", qtd: number, data: string, motivo?: string): Promise<number> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const u = await usuarioAtual();
+      const { data: nova, error } = await sb().rpc("movimentar_estoque", {
+        p_item: itemId, p_tipo: tipo, p_qtd: qtd, p_data: data || null, p_motivo: motivo ?? null, p_usuario: u?.nome ?? null,
+      });
+      if (error) throw error;
+      return Number(nova);
+    },
+    async movimentos(itemId: number): Promise<EstoqueMovimento[]> {
+      if (semBackend()) return [];
+      const { data, error } = await sb()
+        .from("estoque_movimentos").select("*").eq("item_id", itemId).order("id", { ascending: false }).limit(100);
+      if (error) {
+        console.error("[DB] movimentos do estoque:", error.message);
+        return [];
+      }
+      return (data ?? []).map((r) => ({
+        id: r.id, itemId: r.item_id, tipo: r.tipo, quantidade: r.quantidade, data: r.data,
+        motivo: r.motivo ?? "", usuarioNome: r.usuario_nome ?? "", desfeito: !!r.desfeito, criadoEm: r.created_at,
+      }));
+    },
+    async desfazerMovimento(id: number): Promise<number> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { data, error } = await sb().rpc("desfazer_movimento_estoque", { p_mov: id });
+      if (error) throw error;
+      return Number(data);
+    },
   },
 
   // Controle de temperatura do frigobar (Vigilância Sanitária).
@@ -1202,17 +1271,79 @@ export const DB = {
       );
     },
 
-    // Marca uma parcela como paga; quita a conta se todas estiverem pagas.
-    async marcarParcela(parcelaId: number, contaId: number, formaPagamento?: string): Promise<void> {
+    // Marca uma parcela como paga (na data informada; padrão = hoje) e quita a
+    // conta se todas estiverem pagas. O caixa acompanha pelo gatilho da 0038.
+    async marcarParcela(parcelaId: number, contaId: number, formaPagamento?: string, pagoEm?: string): Promise<void> {
       if (semBackend()) return;
-      await sb()
+      const { error } = await sb()
         .from("parcelas")
-        .update({ pago: true, pago_em: hojeISO(), forma_pagamento: orNull(formaPagamento) })
+        .update({ pago: true, pago_em: pagoEm || hojeISO(), forma_pagamento: orNull(formaPagamento) })
         .eq("id", parcelaId);
-      const { data: pendentes } = await sb().from("parcelas").select("id").eq("conta_id", contaId).eq("pago", false);
-      if ((pendentes ?? []).length === 0) {
-        await sb().from("contas_receber").update({ status: "quitada" }).eq("id", contaId);
+      if (error) throw error;
+      await this.atualizarStatus(contaId);
+    },
+
+    // Desfaz a baixa: a parcela volta a "em aberto" (a linha automática do caixa sai junto).
+    async desfazerBaixa(parcelaId: number, contaId: number): Promise<void> {
+      if (semBackend()) return;
+      const { error } = await sb()
+        .from("parcelas")
+        .update({ pago: false, pago_em: null, forma_pagamento: null })
+        .eq("id", parcelaId);
+      if (error) throw error;
+      // Se a parcela estava conciliada com uma linha da planilha, solta a linha
+      // (ela volta a ficar disponível na Conciliação; o caixa não muda).
+      await sb().from("transacoes_financeiras").update({ parcela_conciliada_id: null }).eq("parcela_conciliada_id", parcelaId);
+      await this.atualizarStatus(contaId);
+    },
+
+    // Corrige uma parcela (valor, vencimento; se paga, data e forma do pagamento) e
+    // recalcula o total da cobrança.
+    async editarParcela(
+      parcelaId: number,
+      contaId: number,
+      patch: { valor?: number; vencimento?: string; pagoEm?: string; formaPagamento?: string },
+    ): Promise<void> {
+      if (semBackend()) return;
+      const row: Record<string, unknown> = {};
+      if (patch.valor !== undefined) row.valor = patch.valor;
+      if (patch.vencimento !== undefined) row.vencimento = orNull(patch.vencimento);
+      if (patch.pagoEm !== undefined) row.pago_em = orNull(patch.pagoEm);
+      if (patch.formaPagamento !== undefined) row.forma_pagamento = orNull(patch.formaPagamento);
+      const { error } = await sb().from("parcelas").update(row).eq("id", parcelaId);
+      if (error) throw error;
+      const { data: ps, error: e2 } = await sb().from("parcelas").select("valor").eq("conta_id", contaId);
+      if (e2) throw e2;
+      const total = Math.round((ps ?? []).reduce((s, p) => s + Number(p.valor), 0) * 100) / 100;
+      const { error: e3 } = await sb().from("contas_receber").update({ valor_total: total }).eq("id", contaId);
+      if (e3) throw e3;
+    },
+
+    async editarConta(contaId: number, patch: { descricao?: string }): Promise<void> {
+      if (semBackend()) return;
+      const { error } = await sb().from("contas_receber").update({ descricao: patch.descricao }).eq("id", contaId);
+      if (error) throw error;
+    },
+
+    // aberta/quitada conforme as parcelas (não mexe em cobrança cancelada).
+    async atualizarStatus(contaId: number): Promise<void> {
+      const { data: conta } = await sb().from("contas_receber").select("status").eq("id", contaId).maybeSingle();
+      if (!conta || conta.status === "cancelada") return;
+      const { data: pendentes, error } = await sb().from("parcelas").select("id").eq("conta_id", contaId).eq("pago", false);
+      if (error) throw error;
+      const status = (pendentes ?? []).length === 0 ? "quitada" : "aberta";
+      if (status !== conta.status) {
+        const { error: e2 } = await sb().from("contas_receber").update({ status }).eq("id", contaId);
+        if (e2) throw e2;
       }
+    },
+
+    // Reabre uma cobrança cancelada (volta a aberta, ou quitada se tudo já foi pago).
+    async reabrir(contaId: number): Promise<void> {
+      if (semBackend()) return;
+      const { error } = await sb().from("contas_receber").update({ status: "aberta" }).eq("id", contaId);
+      if (error) throw error;
+      await this.atualizarStatus(contaId);
     },
 
     // Guarda o link de pagamento InfinitePay gerado para a parcela.
@@ -1227,7 +1358,8 @@ export const DB = {
 
     async cancelar(contaId: number): Promise<void> {
       if (semBackend()) return;
-      await sb().from("contas_receber").update({ status: "cancelada" }).eq("id", contaId);
+      const { error } = await sb().from("contas_receber").update({ status: "cancelada" }).eq("id", contaId);
+      if (error) throw error;
     },
 
     remove: (id: number | string) => removeTable("contas_receber", id),
@@ -1430,18 +1562,20 @@ export const DB = {
 
   evolucoes: {
     list: (pacienteId: number | string) =>
-      listTable<Evolucao>(
-        "evolucoes",
-        (r: any) => ({ id: r.id, pacienteId: r.paciente_id, texto: r.texto, autor: r.autor ?? "", criadoEm: r.created_at }),
-        { col: "paciente_id", val: pacienteId },
-      ),
+      listTable<Evolucao>("evolucoes", fromEvolucao, { col: "paciente_id", val: pacienteId }),
     save: (e: Evolucao) =>
       saveTable<Evolucao>(
         "evolucoes",
         (x) => ({ paciente_id: x.pacienteId, texto: x.texto, autor: orNull(x.autor) }),
-        (r: any) => ({ id: r.id, pacienteId: r.paciente_id, texto: r.texto, autor: r.autor ?? "", criadoEm: r.created_at }),
+        fromEvolucao,
         e,
       ),
+    // Corrige o texto. A versão anterior vai para o histórico (gatilho da 0043).
+    async editar(id: number, texto: string, editadoPor?: string): Promise<void> {
+      if (semBackend()) return;
+      const { error } = await sb().from("evolucoes").update({ texto, editado_por: orNull(editadoPor) }).eq("id", id);
+      if (error) throw error;
+    },
     remove: (id: number | string) => removeTable("evolucoes", id),
   },
 
@@ -1512,6 +1646,13 @@ export const DB = {
         await sb().storage.from("anexos").remove([path]);
         throw e;
       }
+    },
+
+    // Renomear / trocar a categoria (o arquivo no Storage não muda).
+    async atualizar(id: number, patch: { nome?: string; categoria?: Anexo["categoria"] }): Promise<void> {
+      if (semBackend()) return;
+      const { error } = await sb().from("anexos").update(patch).eq("id", id);
+      if (error) throw error;
     },
 
     // URL temporária assinada (bucket é privado).

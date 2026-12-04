@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { DB } from "@/lib/db";
-import { ItemEstoque } from "@/lib/types";
+import { EstoqueMovimento, ItemEstoque } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
@@ -123,40 +123,52 @@ export default function EstoquePage() {
     setIsMovModalOpen(true);
   };
 
-  const handleSaveMov = () => {
-    if (!selectedItem || !movQtd) return;
+  // Grava a movimentação de verdade (data, motivo, quem) e ajusta a quantidade
+  // no banco (0043). Antes, data e motivo eram descartados e a quantidade era
+  // calculada com o número que a tela tinha carregado.
+  const handleSaveMov = async () => {
+    if (!selectedItem?.id || !movQtd) return;
     const qtdNum = parseInt(movQtd);
     if (isNaN(qtdNum) || qtdNum <= 0) {
       showToast("Informe uma quantidade válida.", "error");
       return;
     }
-
-    let novaQtd = selectedItem.quantidade;
-    if (movTipo === "entrada") {
-      novaQtd += qtdNum;
-    } else {
-      if (qtdNum > selectedItem.quantidade) {
-        showToast("Quantidade de saída maior do que o estoque atual.", "error");
-        return;
-      }
-      novaQtd -= qtdNum;
+    if (movTipo === "saida" && qtdNum > selectedItem.quantidade) {
+      showToast("Quantidade de saída maior do que o estoque atual.", "error");
+      return;
     }
+    try {
+      await DB.estoque.movimentar(selectedItem.id, movTipo, qtdNum, movData, movMotivo);
+      setIsMovModalOpen(false);
+      await loadData();
+      showToast("Movimentação registrada.", "success");
+    } catch (e) {
+      const msg = e instanceof Error && e.message ? e.message : "";
+      showToast(msg ? `Não foi possível registrar: ${msg}` : "Não foi possível registrar a movimentação.", "error");
+    }
+  };
 
-    const updatedItem = {
-      ...selectedItem,
-      quantidade: novaQtd,
-    };
-
-    (async () => {
-      try {
-        await DB.estoque.save(updatedItem);
-        setIsMovModalOpen(false);
-        await loadData();
-        showToast("Movimentação registrada.", "success");
-      } catch {
-        showToast("Não foi possível registrar a movimentação.", "error");
-      }
-    })();
+  // Histórico de movimentações do item (com desfazer)
+  const [histItem, setHistItem] = useState<ItemEstoque | null>(null);
+  const [movs, setMovs] = useState<EstoqueMovimento[]>([]);
+  const abrirHistorico = async (item: ItemEstoque) => {
+    setHistItem(item);
+    setMovs(item.id ? await DB.estoque.movimentos(item.id) : []);
+  };
+  const desfazerMov = async (m: EstoqueMovimento) => {
+    if (!(await confirm(
+      `Desfazer a ${m.tipo === "entrada" ? "entrada" : "saída"} de ${m.quantidade} (${m.data.split("-").reverse().join("/")})? A quantidade do item volta como estava.`,
+      { okLabel: "Desfazer", danger: true },
+    ))) return;
+    try {
+      await DB.estoque.desfazerMovimento(m.id);
+      await loadData();
+      if (histItem?.id) setMovs(await DB.estoque.movimentos(histItem.id));
+      showToast("Movimentação desfeita.", "success");
+    } catch (e) {
+      const msg = e instanceof Error && e.message ? e.message : "";
+      showToast(msg ? `Não foi possível desfazer: ${msg}` : "Não foi possível desfazer.", "error");
+    }
   };
 
   const handleDelete = async (id?: number) => {
@@ -455,6 +467,15 @@ export default function EstoquePage() {
                             </button>
                             <button
                               className="icon-btn"
+                              title="Histórico de movimentações"
+                              onClick={() => abrirHistorico(item)}
+                            >
+                              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                                <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
+                              </svg>
+                            </button>
+                            <button
+                              className="icon-btn"
                               title="Editar"
                               onClick={() => handleOpenItemModal(item)}
                             >
@@ -614,6 +635,45 @@ export default function EstoquePage() {
         )}
 
         {/* Modal Movimentação */}
+        {histItem && (
+          <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setHistItem(null)}>
+            <div className="modal" style={{ maxWidth: 620 }}>
+              <div className="modal-header">
+                <span className="modal-title">Movimentações — {histItem.nome}</span>
+                <button className="modal-close" onClick={() => setHistItem(null)}>&times;</button>
+              </div>
+              <div className="modal-body">
+                {movs.length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: 13.5 }}>
+                    Nenhuma movimentação registrada ainda (o histórico começa a partir de agora).
+                  </p>
+                ) : (
+                  <div className="table-wrapper">
+                    <table>
+                      <thead><tr><th>Data</th><th>Tipo</th><th>Qtd</th><th>Motivo</th><th>Quem</th><th /></tr></thead>
+                      <tbody>
+                        {movs.map((m) => (
+                          <tr key={m.id} style={m.desfeito ? { opacity: 0.5, textDecoration: "line-through" } : undefined}>
+                            <td>{m.data.split("-").reverse().join("/")}</td>
+                            <td>{m.tipo === "entrada" ? "Entrada" : "Saída"}</td>
+                            <td>{m.tipo === "entrada" ? "+" : "−"}{m.quantidade}</td>
+                            <td style={{ fontSize: 12.5 }}>{m.motivo || "—"}</td>
+                            <td style={{ fontSize: 12.5 }}>{m.usuarioNome || "—"}</td>
+                            <td>{!m.desfeito && <button className="btn btn-outline btn-sm" onClick={() => desfazerMov(m)}>Desfazer</button>}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-primary" onClick={() => setHistItem(null)}>Fechar</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {isMovModalOpen && selectedItem && (
           <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setIsMovModalOpen(false)}>
             <div className="modal">

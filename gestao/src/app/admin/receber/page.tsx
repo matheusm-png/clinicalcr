@@ -49,6 +49,15 @@ export default function ReceberPage() {
   // e o relatório de formas de pagamento ficava vazio).
   const [baixa, setBaixa] = useState<{ conta: ContaReceber; parcela: Parcela } | null>(null);
   const [baixaForma, setBaixaForma] = useState("PIX");
+  const [baixaData, setBaixaData] = useState(hoje());
+
+  // Correção de parcela (valor/vencimento; se paga, data e forma do pagamento)
+  const [editParc, setEditParc] = useState<{ conta: ContaReceber; parcela: Parcela } | null>(null);
+  const [epValor, setEpValor] = useState("");
+  const [epVenc, setEpVenc] = useState("");
+  const [epPagoEm, setEpPagoEm] = useState("");
+  const [epForma, setEpForma] = useState("");
+  const [descEdit, setDescEdit] = useState("");
   const [baixando, setBaixando] = useState(false);
 
   useEffect(() => { load(); }, []);
@@ -106,8 +115,83 @@ export default function ReceberPage() {
     }
   };
 
+  // Cobrança gerada por procedimento pago: valor e pagamento se corrigem pelo
+  // prontuário (lá a cobrança e o caixa acompanham o procedimento).
+  const avisoProcedimento = (c: ContaReceber) => {
+    if (c.procedimentoId == null) return false;
+    showToast("Esta cobrança vem de um procedimento pago. Corrija valor/pagamento no prontuário do paciente (editar o procedimento).", "info");
+    return true;
+  };
+
+  const abrirEditParcela = (conta: ContaReceber, parcela: Parcela) => {
+    if (avisoProcedimento(conta)) return;
+    setEpValor(String(parcela.valor));
+    setEpVenc(parcela.vencimento || "");
+    setEpPagoEm(parcela.pagoEm?.slice(0, 10) || "");
+    setEpForma(parcela.formaPagamento || "");
+    setEditParc({ conta, parcela });
+  };
+
+  const salvarEditParcela = async () => {
+    if (!editParc) return;
+    const valor = parseFloat(epValor);
+    if (!valor || valor <= 0) return showToast("Informe um valor válido.", "error");
+    if (editParc.parcela.pago && !epPagoEm) return showToast("Informe a data do pagamento.", "error");
+    try {
+      await DB.contas.editarParcela(editParc.parcela.id!, editParc.conta.id!, {
+        valor,
+        vencimento: epVenc,
+        ...(editParc.parcela.pago ? { pagoEm: epPagoEm, formaPagamento: epForma } : {}),
+      });
+      setEditParc(null);
+      await load();
+      showToast("Parcela corrigida.", "success");
+    } catch {
+      showToast("Não foi possível corrigir a parcela.", "error");
+    }
+  };
+
+  const desfazerBaixa = async (conta: ContaReceber, parcela: Parcela) => {
+    if (avisoProcedimento(conta)) return;
+    if (!(await confirm(
+      `Desfazer o pagamento da parcela ${parcela.numero} (${brl(parcela.valor)}${parcela.pagoEm ? `, pago em ${dataBR(parcela.pagoEm.slice(0, 10))}` : ""})? ` +
+        `Ela volta para "em aberto" e, se tinha entrado no caixa pela baixa, sai do caixa.`,
+      { okLabel: "Desfazer pagamento", danger: true },
+    ))) return;
+    try {
+      await DB.contas.desfazerBaixa(parcela.id!, conta.id!);
+      await load();
+      showToast("Pagamento desfeito.", "success");
+    } catch {
+      showToast("Não foi possível desfazer.", "error");
+    }
+  };
+
+  const salvarDescricao = async (conta: ContaReceber) => {
+    if (!descEdit.trim() || descEdit.trim() === conta.descricao) return;
+    try {
+      await DB.contas.editarConta(conta.id!, { descricao: descEdit.trim() });
+      await load();
+      showToast("Descrição atualizada.", "success");
+    } catch {
+      showToast("Não foi possível salvar.", "error");
+    }
+  };
+
+  const reabrir = async (conta: ContaReceber) => {
+    if (!(await confirm("Reabrir esta cobrança? As parcelas em aberto voltam a ser cobradas.", { okLabel: "Reabrir" }))) return;
+    try {
+      await DB.contas.reabrir(conta.id!);
+      await load();
+      showToast("Cobrança reaberta.", "success");
+    } catch {
+      showToast("Não foi possível reabrir.", "error");
+    }
+  };
+
   const abrirBaixa = (conta: ContaReceber, parcela: Parcela) => {
     setBaixaForma("PIX");
+    setBaixaData(hoje());
     setBaixa({ conta, parcela });
   };
 
@@ -117,10 +201,10 @@ export default function ReceberPage() {
     if (parcela.id == null || conta.id == null) return;
     setBaixando(true);
     try {
-      await DB.contas.marcarParcela(parcela.id, conta.id, baixaForma);
+      await DB.contas.marcarParcela(parcela.id, conta.id, baixaForma, baixaData);
       setBaixa(null);
       await load(); // o modal de detalhe lê as parcelas direto de `contas`
-      showToast(`Parcela registrada como paga (${baixaForma}).`, "success");
+      showToast(`Parcela registrada como paga em ${dataBR(baixaData)} (${baixaForma}).`, "success");
     } catch {
       showToast("Não foi possível registrar o pagamento.", "error");
     } finally {
@@ -329,7 +413,7 @@ export default function ReceberPage() {
                         </td>
                         <td>
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                            <button className="btn btn-outline btn-sm" onClick={() => setDetalhe(c)}>Parcelas</button>
+                            <button className="btn btn-outline btn-sm" onClick={() => { setDetalhe(c); setDescEdit(c.descricao); }}>Parcelas</button>
                             <button className="btn btn-outline btn-sm" onClick={() => cobrancaIA(c)}>Cobrança (IA)</button>
                             {c.status !== "cancelada" && (
                               <button className="icon-btn danger" title="Cancelar" onClick={() => cancelar(c)}>
@@ -358,6 +442,24 @@ export default function ReceberPage() {
                 <button className="modal-close" onClick={() => setDetalhe(null)}>×</button>
               </div>
               <div className="modal-body">
+                <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 14 }}>
+                  <div className="form-group" style={{ flex: 1, marginBottom: 0 }}>
+                    <label className="form-label">Descrição da cobrança</label>
+                    <input className="form-control" value={descEdit} onChange={(e) => setDescEdit(e.target.value)} />
+                  </div>
+                  <button
+                    className="btn btn-outline btn-sm"
+                    disabled={!descEdit.trim() || descEdit.trim() === detalhe.descricao}
+                    onClick={() => salvarDescricao(detalhe)}
+                  >
+                    Salvar
+                  </button>
+                </div>
+                {detalhe.procedimentoId != null && (
+                  <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "-6px 0 12px" }}>
+                    Cobrança de um procedimento pago: valor e pagamento se corrigem no prontuário, editando o procedimento.
+                  </p>
+                )}
                 <div className="table-wrapper">
                   <table>
                     <thead>
@@ -385,8 +487,15 @@ export default function ReceberPage() {
                               : "—"}
                           </td>
                           <td>
+                            {p.pago && (
+                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                <button className="btn btn-outline btn-sm" onClick={() => abrirEditParcela(detalhe, p)}>Corrigir</button>
+                                <button className="btn btn-outline btn-sm" onClick={() => desfazerBaixa(detalhe, p)}>Desfazer pagamento</button>
+                              </div>
+                            )}
                             {!p.pago && (
                               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                <button className="btn btn-outline btn-sm" onClick={() => abrirEditParcela(detalhe, p)}>Editar</button>
                                 {p.pagtoLink ? (
                                   <>
                                     <button className="btn btn-outline btn-sm" title="Copiar link" onClick={() => { navigator.clipboard?.writeText(p.pagtoLink!); showToast("Link copiado.", "success"); }}>Copiar link</button>
@@ -410,6 +519,9 @@ export default function ReceberPage() {
                 </div>
               </div>
               <div className="modal-footer">
+                {contas.find((c) => c.id === detalhe.id)?.status === "cancelada" && (
+                  <button className="btn btn-outline" onClick={() => reabrir(detalhe)}>Reabrir cobrança</button>
+                )}
                 <button className="btn btn-primary" onClick={() => setDetalhe(null)}>Fechar</button>
               </div>
             </div>
@@ -430,6 +542,11 @@ export default function ReceberPage() {
                   {baixa.parcela.vencimento ? ` · venc. ${dataBR(baixa.parcela.vencimento)}` : ""}
                 </p>
                 <div className="form-group">
+                  <label className="form-label">Data do pagamento *</label>
+                  <input type="date" className="form-control" value={baixaData} max={hoje()} onChange={(e) => setBaixaData(e.target.value)} />
+                  <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Se pagou outro dia, coloque o dia em que o dinheiro entrou.</span>
+                </div>
+                <div className="form-group">
                   <label className="form-label">Forma de pagamento *</label>
                   <select className="form-control" value={baixaForma} onChange={(e) => setBaixaForma(e.target.value)}>
                     {FORMAS_PAGAMENTO.map((f) => (
@@ -446,6 +563,50 @@ export default function ReceberPage() {
                 <button className="btn btn-primary" onClick={confirmarBaixa} disabled={baixando}>
                   {baixando ? "Registrando…" : "Registrar pago"}
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Corrigir parcela */}
+        {editParc && (
+          <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setEditParc(null)}>
+            <div className="modal" style={{ maxWidth: 420 }}>
+              <div className="modal-header">
+                <span className="modal-title">{editParc.parcela.pago ? "Corrigir pagamento" : "Editar parcela"} {editParc.parcela.numero}</span>
+                <button className="modal-close" onClick={() => setEditParc(null)}>&times;</button>
+              </div>
+              <div className="modal-body">
+                <div className="form-row form-row-2">
+                  <div className="form-group">
+                    <label className="form-label">Valor (R$) *</label>
+                    <input type="number" step="0.01" className="form-control" value={epValor} onChange={(e) => setEpValor(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Vencimento</label>
+                    <input type="date" className="form-control" value={epVenc} onChange={(e) => setEpVenc(e.target.value)} />
+                  </div>
+                </div>
+                {editParc.parcela.pago && (
+                  <div className="form-row form-row-2">
+                    <div className="form-group">
+                      <label className="form-label">Data do pagamento *</label>
+                      <input type="date" className="form-control" value={epPagoEm} max={hoje()} onChange={(e) => setEpPagoEm(e.target.value)} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Forma</label>
+                      <select className="form-control" value={epForma} onChange={(e) => setEpForma(e.target.value)}>
+                        <option value="">Não informada</option>
+                        {FORMAS_PAGAMENTO.map((f) => <option key={f} value={f}>{f}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                )}
+                <p style={{ fontSize: 12, color: "var(--text-muted)" }}>O total da cobrança é recalculado pela soma das parcelas.</p>
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-outline" onClick={() => setEditParc(null)}>Cancelar</button>
+                <button className="btn btn-primary" onClick={salvarEditParcela}>Salvar</button>
               </div>
             </div>
           </div>

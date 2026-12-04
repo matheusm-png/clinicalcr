@@ -214,6 +214,23 @@ export interface Evolucao {
   pacienteId: number;
   texto: string;
   autor?: string;
+  // Edição (0043): o banco guarda as versões anteriores sozinho.
+  editadoEm?: string;
+  editadoPor?: string;
+  historico?: { texto: string; autor?: string; em?: string }[];
+  criadoEm?: string;
+}
+
+// Movimentação de estoque (0043): entrada/saída com data, motivo e quem.
+export interface EstoqueMovimento {
+  id: number;
+  itemId: number;
+  tipo: "entrada" | "saida";
+  quantidade: number;
+  data: string;
+  motivo?: string;
+  usuarioNome?: string;
+  desfeito: boolean;
   criadoEm?: string;
 }
 
