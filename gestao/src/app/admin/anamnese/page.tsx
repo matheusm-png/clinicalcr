@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { DB, usuarioAtual } from "@/lib/db";
+import { DB, usuarioAtual, nomeNormalizado, possiveisDuplicados } from "@/lib/db";
 import { Paciente, Anamnese } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
@@ -96,7 +96,7 @@ function AnamneseContent() {
   const patientId = searchParams.get("id");
   const novoParam = searchParams.get("novo"); // modo "novo paciente": a ficha cria o paciente + a anamnese
   const anamneseIdParam = searchParams.get("anamnese"); // modo edição: corrige uma anamnese já salva
-  const { showToast } = useToast();
+  const { showToast, confirm } = useToast();
 
   // State for list view
   const [anamneseList, setAnamneseList] = useState<any[]>([]);
@@ -116,9 +116,10 @@ function AnamneseContent() {
   const [nome, setNome] = useState("");
   const [nascimento, setNascimento] = useState("");
   const [tel, setTel] = useState("");
-  const [sexo, setSexo] = useState("F");
+  const [sexo, setSexo] = useState("");
   const [cpf, setCpf] = useState("");
-  const [endereco, setEndereco] = useState("");
+  const [endereco, setEndereco] = useState(""); // só a rua (sem o número)
+  const [numero, setNumero] = useState("");
   const [queixa, setQueixa] = useState("");
   const [profissao, setProfissao] = useState("");
   const [identidade, setIdentidade] = useState("");
@@ -198,8 +199,8 @@ function AnamneseContent() {
     if (dados.tel) setTel(String(dados.tel));
     if (dados.sexo) setSexo(normSexo(String(dados.sexo)));
     if (dados.cpf) setCpf(String(dados.cpf));
-    const end = [dados.endereco, dados.numero].filter(Boolean).join(", ");
-    if (end) setEndereco(end);
+    if (dados.endereco) setEndereco(String(dados.endereco));
+    if (dados.numero) setNumero(String(dados.numero));
     if (dados.queixa) setQueixa(String(dados.queixa));
     if (dados.profissao) setProfissao(String(dados.profissao));
     if (dados.identidade) setIdentidade(String(dados.identidade));
@@ -313,8 +314,9 @@ function AnamneseContent() {
         setNascimento(p.nascimento || "");
         setTel(p.tel);
         setCpf(p.cpf);
-        setSexo(p.sexo || "F");
-        setEndereco([p.endereco, p.numero].filter(Boolean).join(", "));
+        setSexo(p.sexo || "");
+        setEndereco(p.endereco || "");
+        setNumero(p.numero || "");
         setIdentidade(p.rg || "");
         setCurrentStep(1);
       }
@@ -448,31 +450,65 @@ function AnamneseContent() {
       ...(autorAtual ? { _autor: autorAtual } : {}),
     };
 
+    // Dados pessoais preenchidos na ficha. Campo vazio = "a ficha não diz",
+    // nunca "apague do cadastro" (antes, anamnese sem telefone apagava o telefone).
+    const daFicha: Partial<Paciente> = {
+      ...(nome.trim() ? { nome: nome.trim() } : {}),
+      ...(tel.trim() ? { tel: tel.trim() } : {}),
+      ...(nascimento ? { nascimento } : {}),
+      ...(cpf.trim() ? { cpf: cpf.trim() } : {}),
+      ...(sexo ? { sexo } : {}),
+      ...(endereco.trim() ? { endereco: endereco.trim() } : {}),
+      ...(numero.trim() ? { numero: numero.trim() } : {}),
+      ...(identidade.trim() ? { rg: identidade.trim() } : {}),
+    };
+
     try {
-      // Cria (modo "novo paciente") ou atualiza a ficha do paciente a partir da anamnese.
-      const base: Paciente = paciente ?? { nome: "", cpf: "", tel: "", plano: "Particular", status: "Ativo" };
-      const pacPayload: Paciente = {
-        ...base,
-        nome,
-        tel,
-        nascimento: nascimento || base.nascimento,
-        cpf: cpf || base.cpf,
-        sexo: sexo || base.sexo,
-        endereco: endereco || base.endereco,
-        rg: identidade || base.rg,
-      };
-      const savedPac = await DB.pacientes.save(pacPayload);
-      // Consultas agendadas antes do cadastro existir ficam sem vínculo — liga pelo nome.
-      if (!paciente && savedPac?.id) {
-        try { await DB.agendamentos.vincularPorNome(savedPac.id, nome); } catch {}
+      let pacienteId: number;
+      let nomeFinal = nome.trim();
+      if (paciente?.id) {
+        // Paciente já existe: compara com o cadastro ATUAL do banco (não com o que
+        // a tela carregou ao abrir) e grava só o que a ficha trouxe de diferente.
+        const atual = (await DB.pacientes.get(paciente.id)) ?? paciente;
+        const patch: Partial<Paciente> = {};
+        (Object.keys(daFicha) as (keyof Paciente)[]).forEach((k) => {
+          if ((daFicha[k] ?? "") !== (atual[k] ?? "")) (patch as Record<string, unknown>)[k] = daFicha[k];
+        });
+        if (patch.nome && nomeNormalizado(patch.nome) !== nomeNormalizado(atual.nome)) {
+          const trocar = await confirm(
+            `O nome nesta ficha ("${patch.nome}") é diferente do cadastro ("${atual.nome}").\n\n` +
+              `Atualizar o cadastro com o nome da ficha?`,
+            { okLabel: "Usar o nome da ficha", cancelLabel: "Manter o do cadastro" },
+          );
+          if (!trocar) delete patch.nome;
+        }
+        const salvo = await DB.pacientes.atualizar(paciente.id, patch);
+        pacienteId = salvo.id as number;
+        nomeFinal = salvo.nome;
+      } else {
+        // Paciente novo: avisa se já existe alguém com o mesmo nome ou CPF.
+        const iguais = possiveisDuplicados(patients, { nome, cpf });
+        if (iguais.length) {
+          const quem = iguais.map((p) => `${p.nome}${p.cpf ? ` (CPF ${p.cpf})` : ""}`).join(", ");
+          const seguir = await confirm(
+            `Já existe paciente cadastrado: ${quem}.\n\nCriar mesmo assim um paciente NOVO? ` +
+              `Se for a mesma pessoa, cancele e abra a anamnese pelo cadastro dela.`,
+            { okLabel: "Criar novo", cancelLabel: "Voltar e conferir", danger: true },
+          );
+          if (!seguir) return;
+        }
+        const novo = await DB.pacientes.save({ plano: "Particular", status: "Ativo", cpf: "", tel: "", ...daFicha, nome: nome.trim() } as Paciente);
+        pacienteId = novo.id as number;
+        // Consultas agendadas antes do cadastro existir ficam sem vínculo — liga pelo nome.
+        try { await DB.agendamentos.vincularPorNome(pacienteId, nome); } catch {}
       }
 
       const payload: Anamnese = {
         // Com id → atualiza a mesma anamnese (correção); sem id → cria nova.
         ...(editAnamneseId ? { id: editAnamneseId } : {}),
-        pacienteId: savedPac.id as number,
+        pacienteId,
         respostas: answers,
-        pacienteNome: nome,
+        pacienteNome: nomeFinal,
         data: dataAnamnese,
         assinatura: assinaturaImagem,
         status: "Assinado",
@@ -486,7 +522,7 @@ function AnamneseContent() {
           : "Paciente criado e anamnese finalizada!",
         "success",
       );
-      router.push(`/admin/prontuario?id=${savedPac.id}`);
+      router.push(`/admin/prontuario?id=${pacienteId}`);
     } catch {
       showToast("Não foi possível salvar. Tente novamente.", "error");
     }
@@ -889,6 +925,7 @@ function AnamneseContent() {
                     onChange={(e) => setSexo(e.target.value)}
                     style={revStyle("sexo")}
                   >
+                    <option value="">—</option>
                     <option value="F">Feminino</option>
                     <option value="M">Masculino</option>
                   </select>
@@ -905,16 +942,29 @@ function AnamneseContent() {
                   style={revStyle("tel")}
                 />
               </div>
-              <div className="form-group">
-                <label className="form-label">Endereço</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={endereco}
-                  onChange={(e) => setEndereco(e.target.value)}
-                  placeholder="Endereço do paciente"
-                  style={revStyle("endereco")}
-                />
+              <div className="form-row" style={{ gridTemplateColumns: "minmax(0, 1fr) 110px" }}>
+                <div className="form-group">
+                  <label className="form-label">Endereço</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={endereco}
+                    onChange={(e) => setEndereco(e.target.value)}
+                    placeholder="Rua / avenida"
+                    style={revStyle("endereco")}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Nº</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={numero}
+                    onChange={(e) => setNumero(e.target.value)}
+                    placeholder="Nº"
+                    style={revStyle("numero")}
+                  />
+                </div>
               </div>
               <div className="form-row form-row-2">
                 <div className="form-group">

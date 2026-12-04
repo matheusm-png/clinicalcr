@@ -48,7 +48,8 @@ export default function RetornosPage() {
   const setRevisao = async (p: Paciente, valor: string) => {
     setSalvandoId(p.id!);
     try {
-      await DB.pacientes.save({ ...p, proximaRevisao: valor });
+      // Só a data do retorno — não regrava o cadastro inteiro "de memória".
+      await DB.pacientes.atualizar(p.id!, { proximaRevisao: valor });
       await load();
       showToast(valor ? "Retorno agendado." : "Retorno removido.", "success");
     } catch {

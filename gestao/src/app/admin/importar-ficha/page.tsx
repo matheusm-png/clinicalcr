@@ -112,7 +112,8 @@ function fichaDaLeitura(leitura: Leitura, label: string): { ficha: Ficha; revisa
       return s.startsWith("M") ? "M" : s.startsWith("F") ? "F" : "";
     })(),
     tel: txt("tel"),
-    endereco: [d.endereco, d.numero].filter(Boolean).join(", "),
+    endereco: txt("endereco"),
+    numero: txt("numero"),
     profissao: txt("profissao"),
     indicado_por: txt("indicado_por"),
     identidade: txt("identidade"),
@@ -491,12 +492,23 @@ export default function AdicionarFichasPage() {
       const quem = possiveisRepetidos.map((p) => p.nome).join(", ");
       if (!confirm(`Já existe paciente cadastrado como "${quem}".\n\nSalvar mesmo assim como um paciente NOVO?\n(Cancelar para voltar e conferir.)`)) return;
     }
+    // Pagamento sem data não entra em nenhum total (nem caixa, nem histórico):
+    // todo procedimento com valor pago precisa de data (dele ou da ficha).
+    const semData = ficha.procs.findIndex((p) => p.valor > 0 && !p.data && !ficha.dataFicha);
+    if (semData >= 0) {
+      showToast(`Procedimento ${semData + 1} tem valor pago mas não tem data. Informe a data (ou a data da ficha).`, "error");
+      return;
+    }
     setSalvando(true);
     const prog: Progresso = { ...progresso };
     try {
       // 1) Paciente
       if (!prog.pacienteId) {
-        const [end, num] = (c.endereco || "").split(",").map((x) => x.trim());
+        // Rua e número vêm em campos separados. Rascunho antigo (rua e número
+        // juntos) fica como foi digitado — nada de cortar na vírgula, que jogava
+        // bairro/nome de rua no campo "número".
+        const end = (c.endereco || "").trim();
+        const num = (c.numero || "").trim();
         const pac = await DB.pacientes.save({
           nome,
           nascimento: c.nascimento || undefined,
@@ -520,7 +532,7 @@ export default function AdicionarFichasPage() {
       if (!prog.anamnese) {
         // Nome/nascimento/sexo/tel/endereço/CPF ficam no cadastro; o resto vai para a anamnese.
         const resto = Object.fromEntries(
-          Object.entries(c).filter(([k]) => !["nome", "nascimento", "sexo", "tel", "endereco", "cpf"].includes(k)),
+          Object.entries(c).filter(([k]) => !["nome", "nascimento", "sexo", "tel", "endereco", "numero", "cpf"].includes(k)),
         );
         const assinatura = assinaturaRef.current?.toDataURL();
         await DB.anamneses.save({
@@ -545,7 +557,7 @@ export default function AdicionarFichasPage() {
       const validos = ficha.procs.filter((p) => p.descricao.trim() || p.valor);
       for (let i = prog.procs; i < validos.length; i++) {
         const p = validos[i];
-        await DB.procedimentos.save({
+        const salvoProc = await DB.procedimentos.save({
           pacienteId,
           dente: p.dente || "",
           faces: limparFaces(parseFaces(p.facesTxt), dentesDoTexto(p.dente)),
@@ -558,7 +570,7 @@ export default function AdicionarFichasPage() {
         } as Procedimento);
         if (p.valor > 0) {
           await DB.contas.criar(
-            { pacienteId, descricao: p.descricao.trim() || "Procedimento", valorTotal: p.valor, status: "quitada", nfEmitida: p.nfEmitida },
+            { pacienteId, descricao: p.descricao.trim() || "Procedimento", valorTotal: p.valor, status: "quitada", nfEmitida: p.nfEmitida, procedimentoId: salvoProc.id },
             [{ numero: 1, valor: p.valor, pago: true, pagoEm: p.data || ficha.dataFicha || undefined }],
           );
         }
@@ -660,7 +672,7 @@ export default function AdicionarFichasPage() {
 
   // Campo da identificação, conforme o tipo.
   const renderIdent = (key: string, label: string) => {
-    const largo = key === "nome" || key === "endereco";
+    const largo = key === "nome";
     let input: React.ReactNode;
     if (key === "nascimento") {
       input = <input type="date" style={{ ...inputStyle, ...rev(key) }} value={ficha.campos.nascimento || ""} onChange={(e) => setCampo(key, e.target.value)} />;

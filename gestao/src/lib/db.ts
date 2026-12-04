@@ -125,6 +125,31 @@ const toPaciente = (p: Paciente) => ({
   consentimento_whatsapp: p.consentimentoWhatsapp ?? false,
 });
 
+// Campo do app → coluna do banco, para gravar SÓ o que mudou (ver
+// DB.pacientes.atualizar). Gravar o cadastro inteiro "de memória" desfazia a
+// correção que outra pessoa tinha acabado de fazer em outra tela.
+const COLUNA_PACIENTE: Partial<Record<keyof Paciente, string>> = {
+  nome: "nome", nascimento: "nascimento", cpf: "cpf", tel: "tel", plano: "plano", status: "status",
+  sexo: "sexo", estadoCivil: "estado_civil", rg: "rg", orgaoEmissor: "orgao_emissor", email: "email",
+  contatoEmergencia: "contato_emergencia", telEmergencia: "tel_emergencia", cep: "cep",
+  endereco: "endereco", numero: "numero", complemento: "complemento", bairro: "bairro",
+  cidade: "cidade", uf: "uf", proximaRevisao: "proxima_revisao", prontuario: "prontuario",
+  consentimentoLgpd: "consentimento_lgpd", consentimentoLgpdEm: "consentimento_lgpd_em",
+  consentimentoLgpdVersao: "consentimento_lgpd_versao", consentimentoWhatsapp: "consentimento_whatsapp",
+};
+
+// Só os campos de `depois` que são diferentes de `antes` (para salvar a edição
+// de um formulário sem regravar o que ninguém mexeu).
+export function camposAlterados(antes: Paciente, depois: Paciente): Partial<Paciente> {
+  const out: Partial<Paciente> = {};
+  (Object.keys(COLUNA_PACIENTE) as (keyof Paciente)[]).forEach((k) => {
+    const a = antes[k] ?? "";
+    const d = depois[k] ?? "";
+    if (k in depois && a !== d) (out as Record<string, unknown>)[k] = depois[k];
+  });
+  return out;
+}
+
 const fromProcedimento = (r: any): Procedimento => ({
   id: r.id,
   pacienteId: r.paciente_id,
@@ -141,6 +166,7 @@ const fromProcedimento = (r: any): Procedimento => ({
   nfEmitida: r.nf_emitida ?? false,
   retornoEm: r.retorno_em ?? "",
   retornoObs: r.retorno_obs ?? "",
+  orcamentoId: r.orcamento_id ?? undefined,
   criadoEm: r.created_at,
 });
 const toProcedimento = (p: Procedimento) => ({
@@ -172,6 +198,24 @@ export const nomeNormalizado = (s?: string): string =>
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+
+// Pacientes que parecem ser a mesma pessoa: mesmo nome (sem acento/espaço) ou
+// mesmo CPF. Regra única para todo cadastro (manual, CSV, anamnese, ficha).
+export const soDigitos = (s?: string) => (s || "").replace(/\D/g, "");
+export function possiveisDuplicados(
+  lista: Paciente[],
+  alvo: { nome?: string; cpf?: string },
+  ignorarId?: number,
+): Paciente[] {
+  const n = nomeNormalizado(alvo.nome);
+  const cpf = soDigitos(alvo.cpf);
+  if (!n && cpf.length !== 11) return [];
+  return lista.filter(
+    (p) =>
+      p.id !== ignorarId &&
+      ((n && nomeNormalizado(p.nome) === n) || (cpf.length === 11 && soDigitos(p.cpf) === cpf)),
+  );
+}
 
 // Data em que o procedimento foi EXECUTADO. Usa a data informada; registros
 // anteriores à migration 0032 caem para a data de digitação (created_at).
@@ -428,6 +472,7 @@ const fromConta = (r: any): ContaReceber => ({
   valorTotal: Number(r.valor_total),
   status: r.status,
   nfEmitida: r.nf_emitida ?? false,
+  procedimentoId: r.procedimento_id ?? undefined,
   criadoEm: r.created_at,
 });
 const fromProtese = (r: any): Protese => ({
@@ -590,6 +635,44 @@ export const DB = {
     get: (id: number | string) => getTable<Paciente>("pacientes", fromPaciente, id),
     save: (p: Paciente) => saveTable<Paciente>("pacientes", toPaciente, fromPaciente, p),
     remove: (id: number | string) => removeTable("pacientes", id),
+    // Junta o duplicado `remover` no `manter` (tudo dele passa para o que fica).
+    // Uma transação no banco (migration 0040): ou mescla inteiro ou nada.
+    async mesclar(manter: number, remover: number): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { error } = await sb().rpc("mesclar_pacientes", { p_manter: manter, p_remover: remover });
+      if (error) {
+        console.error("[DB] mesclar pacientes:", error.message);
+        throw error;
+      }
+    },
+    // Tem cobrança (histórico financeiro)? Então não pode ser excluído, só inativado.
+    async temFinanceiro(id: number): Promise<boolean> {
+      if (semBackend()) return false;
+      const { count } = await sb().from("contas_receber").select("id", { count: "exact", head: true }).eq("paciente_id", id);
+      return (count ?? 0) > 0;
+    },
+    // Grava SÓ os campos informados (o resto do cadastro fica como está no banco).
+    async atualizar(id: number, patch: Partial<Paciente>): Promise<Paciente> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const completo = toPaciente({ nome: "", cpf: "", tel: "", plano: "", status: "Ativo", ...patch } as Paciente) as Record<string, unknown>;
+      const row: Record<string, unknown> = {};
+      (Object.keys(patch) as (keyof Paciente)[]).forEach((k) => {
+        const col = COLUNA_PACIENTE[k];
+        if (!col) return;
+        row[col] = k === "prontuario" ? (patch.prontuario ?? null) : completo[col];
+      });
+      if (!Object.keys(row).length) {
+        const atual = await getTable<Paciente>("pacientes", fromPaciente, id);
+        if (!atual) throw new Error("Paciente não encontrado.");
+        return atual;
+      }
+      const { data, error } = await sb().from("pacientes").update(row).eq("id", id).select().single();
+      if (error) {
+        console.error("[DB] atualizar paciente:", error.message);
+        throw error;
+      }
+      return fromPaciente(data);
+    },
     // Importação em lote (clinica_id é carimbado pelo default do banco).
     async importar(lista: Paciente[]): Promise<number> {
       if (semBackend()) throw new Error("Supabase não configurado.");
@@ -970,6 +1053,7 @@ export const DB = {
           valor_total: conta.valorTotal,
           status: conta.status ?? "aberta",
           nf_emitida: conta.nfEmitida ?? false,
+          ...(conta.procedimentoId ? { procedimento_id: conta.procedimentoId } : {}),
         })
         .select()
         .single();
@@ -989,6 +1073,52 @@ export const DB = {
         if (e2) throw e2;
       }
       return fromConta(data);
+    },
+
+    // Mantém a cobrança de um procedimento pago igual ao procedimento: cria quando
+    // vira pago, atualiza valor/data/forma/NF quando muda, apaga quando deixa de
+    // ser pago. O caixa acompanha sozinho (gatilho da parcela, migration 0038).
+    // Procedimento de orçamento não gera: é cobrado pelas parcelas do orçamento.
+    async sincronizarDoProcedimento(p: Procedimento): Promise<void> {
+      if (semBackend() || !p.id || p.orcamentoId) return;
+      const { data: existente, error: e0 } = await sb()
+        .from("contas_receber").select("id").eq("procedimento_id", p.id).maybeSingle();
+      if (e0) throw e0;
+      const devePagar = !!p.pago && (p.custo || 0) > 0 && p.status !== "Cancelado";
+      const hoje = new Date().toLocaleDateString("en-CA");
+      const desc = p.dente ? `${p.procedimento} - uni. ${p.dente}` : p.procedimento;
+      if (!devePagar) {
+        if (existente) {
+          const { error } = await sb().from("contas_receber").delete().eq("id", existente.id);
+          if (error) throw error;
+        }
+        return;
+      }
+      if (!existente) {
+        await this.criar(
+          { pacienteId: p.pacienteId, descricao: desc, valorTotal: p.custo, status: "quitada", nfEmitida: !!p.nfEmitida, procedimentoId: p.id },
+          [{ numero: 1, valor: p.custo, pago: true, pagoEm: p.data || hoje, formaPagamento: p.formaPagto }],
+        );
+        return;
+      }
+      const { error: e1 } = await sb().from("contas_receber")
+        .update({ descricao: desc, valor_total: p.custo, nf_emitida: !!p.nfEmitida, status: "quitada" })
+        .eq("id", existente.id);
+      if (e1) throw e1;
+      const { data: parc } = await sb().from("parcelas").select("id").eq("conta_id", existente.id);
+      if ((parc ?? []).length === 1) {
+        const { error: e2 } = await sb().from("parcelas")
+          .update({ valor: p.custo, pago: true, pago_em: p.data || hoje, forma_pagamento: orNull(p.formaPagto) })
+          .eq("id", parc![0].id);
+        if (e2) throw e2;
+      }
+    },
+
+    // Cobrança gerada por este procedimento (se houver), para avisar antes de excluir.
+    async doProcedimento(procedimentoId: number): Promise<{ id: number; valorTotal: number } | null> {
+      if (semBackend()) return null;
+      const { data } = await sb().from("contas_receber").select("id, valor_total").eq("procedimento_id", procedimentoId).maybeSingle();
+      return data ? { id: data.id, valorTotal: Number(data.valor_total) } : null;
     },
 
     // Gera cobrança a partir de um orçamento aprovado (divide o total em N parcelas).

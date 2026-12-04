@@ -226,6 +226,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
           .eq("orcamento_id", o.id)
           .order("id");
         const orc = {
+          id: o.id,
           pacienteId: link.paciente_id,
           itens: (itens ?? []).map((it) => ({
             descricao: it.descricao,

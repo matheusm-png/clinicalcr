@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { DB } from "@/lib/db";
+import { DB, camposAlterados, possiveisDuplicados } from "@/lib/db";
 import { Paciente } from "@/lib/types";
 import { TERMO_LGPD_TEXTO, TERMO_LGPD_VERSAO } from "@/lib/lgpd/termo";
 import Topbar from "@/components/Topbar";
@@ -90,6 +90,12 @@ export default function PacientesPage() {
   const [bairro, setBairro] = useState("");
   const [cidade, setCidade] = useState("");
   const [uf, setUf] = useState("BA");
+  const [statusPac, setStatusPac] = useState<"Ativo" | "Inativo">("Ativo");
+
+  // Mesclar duplicados: o paciente da linha (remover) entra no escolhido (manter).
+  const [mesclarDe, setMesclarDe] = useState<Paciente | null>(null);
+  const [mesclarPara, setMesclarPara] = useState("");
+  const [mesclando, setMesclando] = useState(false);
   // LGPD — consentimento
   const [consentimentoLgpd, setConsentimentoLgpd] = useState(false);
   const [consentimentoWhatsapp, setConsentimentoWhatsapp] = useState(false);
@@ -107,8 +113,9 @@ export default function PacientesPage() {
   }, []);
 
   // Fechar sem salvar pede confirmação se já tem algo digitado (antes perdia tudo num clique fora).
-  const fecharModal = () => {
-    if (nome.trim() && !confirm("Fechar sem salvar? O que foi digitado será perdido.")) return;
+  // (o confirm é o diálogo do app, assíncrono: sem o await ele fechava sem perguntar.)
+  const fecharModal = async () => {
+    if (nome.trim() && !(await confirm("Fechar sem salvar? O que foi digitado será perdido.", { okLabel: "Fechar sem salvar", cancelLabel: "Continuar editando" }))) return;
     setIsModalOpen(false);
   };
 
@@ -124,9 +131,21 @@ export default function PacientesPage() {
       showToast("Nenhum paciente válido encontrado no CSV.", "error");
       return;
     }
+    // Quem já está cadastrado (mesmo nome ou CPF) não entra de novo.
+    const novos = importPreview.filter((p) => possiveisDuplicados(patients, p).length === 0);
+    const repetidos = importPreview.length - novos.length;
+    if (repetidos > 0) {
+      const ok = await confirm(
+        `${repetidos} paciente(s) do arquivo já estão cadastrados (mesmo nome ou CPF) e serão ignorados. ` +
+          `Importar os outros ${novos.length}?`,
+        { okLabel: `Importar ${novos.length}` },
+      );
+      if (!ok) return;
+      if (!novos.length) return;
+    }
     setImportando(true);
     try {
-      const n = await DB.pacientes.importar(importPreview);
+      const n = await DB.pacientes.importar(novos);
       setImportOpen(false);
       setCsvText("");
       await loadData();
@@ -170,6 +189,7 @@ export default function PacientesPage() {
     setBairro(p?.bairro ?? "");
     setCidade(p?.cidade ?? "");
     setUf(p?.uf || "BA");
+    setStatusPac(p?.status ?? "Ativo");
     setConsentimentoLgpd(p?.consentimentoLgpd ?? false);
     setConsentimentoWhatsapp(p?.consentimentoWhatsapp ?? false);
     setConsentEm(p?.consentimentoLgpdEm ?? "");
@@ -226,7 +246,7 @@ export default function PacientesPage() {
     setNumerando(true);
     try {
       for (const item of numeracaoPreview) {
-        await DB.pacientes.save({ ...item.paciente, prontuario: item.numero });
+        await DB.pacientes.atualizar(item.paciente.id!, { prontuario: item.numero });
       }
       setNumeracaoOpen(false);
       await loadData();
@@ -276,10 +296,24 @@ export default function PacientesPage() {
       consentimentoLgpdVersao = TERMO_LGPD_VERSAO;
     }
 
+    // Mesmo nome ou CPF de outro paciente: avisa antes (duplicado vira bagunça
+    // de histórico e de agenda). Na edição, só se nome/CPF mudaram.
+    const mudouIdentidade = !prev || prev.nome !== nome || prev.cpf !== cpf;
+    const iguais = mudouIdentidade ? possiveisDuplicados(patients, { nome, cpf }, editingId ?? undefined) : [];
+    if (iguais.length) {
+      const quem = iguais.map((p) => `${p.nome}${p.cpf ? ` (CPF ${p.cpf})` : ""}`).join(", ");
+      const seguir = await confirm(
+        `Já existe paciente com este nome ou CPF: ${quem}.\n\nSalvar mesmo assim? ` +
+          `Se for a mesma pessoa, cancele e use o cadastro que já existe (ou "Mesclar" na lista).`,
+        { okLabel: "Salvar mesmo assim", cancelLabel: "Voltar e conferir", danger: true },
+      );
+      if (!seguir) return;
+    }
+
     const paciente: Paciente = {
       ...(editingId ? { id: editingId } : {}),
       nome, nascimento, cpf, tel, plano,
-      status: editingId ? (prev?.status ?? "Ativo") : "Ativo",
+      status: statusPac,
       sexo, estadoCivil, rg, orgaoEmissor, email,
       contatoEmergencia, telEmergencia,
       cep, endereco, numero, complemento, bairro, cidade, uf,
@@ -288,7 +322,16 @@ export default function PacientesPage() {
     };
 
     try {
-      const salvo = await DB.pacientes.save(paciente);
+      // Edição: grava só o que mudou neste formulário, comparando com o cadastro
+      // ATUAL do banco — não desfaz o que outra pessoa corrigiu nesse meio-tempo.
+      let salvo: Paciente;
+      if (editingId) {
+        const atual = (await DB.pacientes.get(editingId)) ?? prev ?? paciente;
+        const antesDoForm = prev ?? atual;
+        salvo = await DB.pacientes.atualizar(editingId, camposAlterados(antesDoForm, paciente));
+      } else {
+        salvo = await DB.pacientes.save(paciente);
+      }
 
       // Consultas agendadas ANTES do cadastro existir ficaram sem paciente_id e
       // não apareciam no histórico dele. Liga essas agora, pelo nome.
@@ -314,8 +357,31 @@ export default function PacientesPage() {
 
   const handleDelete = async (p: Paciente) => {
     if (p.id == null) return;
+    // Paciente com cobrança tem histórico de dinheiro: excluir apagaria o caixa
+    // junto. Oferece inativar (o banco também recusa a exclusão — migration 0040).
+    if (await DB.pacientes.temFinanceiro(p.id)) {
+      if (p.status === "Inativo") {
+        showToast("Este paciente tem histórico financeiro e não pode ser excluído. Ele já está inativo.", "info");
+        return;
+      }
+      const inativar = await confirm(
+        `"${p.nome}" tem cobranças/pagamentos registrados e não pode ser excluído (o dinheiro sumiria do caixa).\n\n` +
+          `Marcar como INATIVO? Ele sai da lista de ativos e todo o histórico continua guardado.`,
+        { okLabel: "Inativar", cancelLabel: "Cancelar" },
+      );
+      if (!inativar) return;
+      try {
+        await DB.pacientes.atualizar(p.id, { status: "Inativo" });
+        await loadData();
+        showToast("Paciente inativado.", "success");
+      } catch {
+        showToast("Não foi possível inativar o paciente.", "error");
+      }
+      return;
+    }
     const ok = await confirm(
-      `Excluir o paciente "${p.nome}"? Isso remove também procedimentos e anamneses vinculados.`,
+      `Excluir o paciente "${p.nome}"? Isso apaga também procedimentos, anamneses, evoluções, documentos, ` +
+        `anexos e orçamentos dele. Não dá para desfazer.\n\nSe ele só não atende mais, prefira "Inativo" no cadastro.`,
       { danger: true, okLabel: "Excluir" },
     );
     if (!ok) return;
@@ -328,9 +394,36 @@ export default function PacientesPage() {
     }
   };
 
+  const confirmarMesclar = async () => {
+    if (!mesclarDe?.id || !mesclarPara) return;
+    const destino = patients.find((x) => x.id === Number(mesclarPara));
+    if (!destino?.id) return;
+    const ok = await confirm(
+      `Juntar "${mesclarDe.nome}" em "${destino.nome}"?\n\nTudo de "${mesclarDe.nome}" (procedimentos, anamneses, ` +
+        `cobranças, orçamentos, documentos, anexos, consultas) passa para "${destino.nome}". Os dados que faltam no ` +
+        `cadastro de "${destino.nome}" são completados com os de "${mesclarDe.nome}", e "${mesclarDe.nome}" deixa de existir. ` +
+        `Não dá para desfazer.`,
+      { okLabel: "Mesclar", danger: true },
+    );
+    if (!ok) return;
+    setMesclando(true);
+    try {
+      await DB.pacientes.mesclar(destino.id, mesclarDe.id);
+      DB.auditoria.registrar("edicao", "paciente", destino.id, `mesclado com "${mesclarDe.nome}" (#${mesclarDe.id})`);
+      setMesclarDe(null);
+      setMesclarPara("");
+      await loadData();
+      showToast(`Pacientes mesclados em "${destino.nome}".`, "success");
+    } catch (e) {
+      showToast(e instanceof Error && e.message ? `Não foi possível mesclar: ${e.message}` : "Não foi possível mesclar.", "error");
+    } finally {
+      setMesclando(false);
+    }
+  };
+
   const abrirProntuario = (p: Paciente) => {
-    localStorage.setItem("lcr-selected-paciente", JSON.stringify(p));
-    router.push("/admin/prontuario");
+    localStorage.setItem("lcr-selected-paciente", JSON.stringify({ id: p.id }));
+    router.push(`/admin/prontuario?id=${p.id}`);
   };
 
   const filteredPatients = patients.filter((p) => {
@@ -492,6 +585,19 @@ export default function PacientesPage() {
                               <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
                             </svg>
                           </button>
+                          <button
+                            onClick={() => {
+                              setMesclarDe(p);
+                              const sug = possiveisDuplicados(patients, { nome: p.nome, cpf: p.cpf }, p.id)[0];
+                              setMesclarPara(sug?.id ? String(sug.id) : "");
+                            }}
+                            className="icon-btn"
+                            title="Mesclar com outro cadastro (paciente duplicado)"
+                          >
+                            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                              <path d="M8 3v5a4 4 0 0 0 4 4h0a4 4 0 0 1 4 4v5M16 3v5a4 4 0 0 1-4 4" />
+                            </svg>
+                          </button>
                           <button onClick={() => handleDelete(p)} className="icon-btn danger" title="Excluir paciente">
                             <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                               <polyline points="3 6 5 6 21 6" />
@@ -507,6 +613,55 @@ export default function PacientesPage() {
             </div>
           )}
         </div>
+
+        {/* Modal Mesclar */}
+        {mesclarDe && (
+          <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && !mesclando && setMesclarDe(null)}>
+            <div className="modal">
+              <div className="modal-header">
+                <span className="modal-title">Mesclar paciente duplicado</span>
+                <button className="modal-close" onClick={() => setMesclarDe(null)} disabled={mesclando}>&times;</button>
+              </div>
+              <div className="modal-body">
+                <p style={{ fontSize: 13.5, marginBottom: 14, lineHeight: 1.5 }}>
+                  <strong>{mesclarDe.nome}</strong>
+                  {mesclarDe.cpf ? ` · CPF ${mesclarDe.cpf}` : ""} vai ser juntado em outro cadastro e deixar de existir.
+                  Tudo o que é dele passa para o cadastro escolhido abaixo.
+                </p>
+                <div className="form-group">
+                  <label className="form-label">Juntar em (cadastro que fica)</label>
+                  <select className="form-control" value={mesclarPara} onChange={(e) => setMesclarPara(e.target.value)}>
+                    <option value="">Escolha o paciente…</option>
+                    {(() => {
+                      const sug = possiveisDuplicados(patients, { nome: mesclarDe.nome, cpf: mesclarDe.cpf }, mesclarDe.id);
+                      const outros = patients
+                        .filter((x) => x.id !== mesclarDe.id && !sug.some((s) => s.id === x.id))
+                        .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+                      return (
+                        <>
+                          {sug.length > 0 && (
+                            <optgroup label="Parecem a mesma pessoa">
+                              {sug.map((x) => <option key={x.id} value={x.id}>{x.nome}{x.cpf ? ` · ${x.cpf}` : ""}</option>)}
+                            </optgroup>
+                          )}
+                          <optgroup label="Todos os pacientes">
+                            {outros.map((x) => <option key={x.id} value={x.id}>{x.nome}{x.cpf ? ` · ${x.cpf}` : ""}</option>)}
+                          </optgroup>
+                        </>
+                      );
+                    })()}
+                  </select>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-outline" onClick={() => setMesclarDe(null)} disabled={mesclando}>Cancelar</button>
+                <button className="btn btn-danger" onClick={confirmarMesclar} disabled={!mesclarPara || mesclando}>
+                  {mesclando ? "Mesclando…" : "Mesclar"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal Novo Paciente */}
         {isModalOpen && (
@@ -645,6 +800,17 @@ export default function PacientesPage() {
                           <option value="Particular">Particular</option>
                           <option value="Unimed">Unimed</option>
                           <option value="Bradesco Saúde">Bradesco Saúde</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Situação</label>
+                        <select
+                          className="form-control"
+                          value={statusPac}
+                          onChange={(e) => setStatusPac(e.target.value as "Ativo" | "Inativo")}
+                        >
+                          <option value="Ativo">Ativo</option>
+                          <option value="Inativo">Inativo (não atende mais)</option>
                         </select>
                       </div>
                     </div>

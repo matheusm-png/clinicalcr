@@ -15,6 +15,7 @@ export function procedimentosDoOrcamento(orc: Orcamento, profissionalId?: number
       procedimento: it.descricao,
       status: "Pendente",
       profissional_id: profissionalId ?? null,
+      orcamento_id: orc.id ?? null,
     };
     const dentes = dentesDoTexto(it.dente);
     const qtd = it.quantidade || 1;

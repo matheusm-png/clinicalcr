@@ -19,12 +19,14 @@ interface ToastItem {
 interface ConfirmState {
   msg: string;
   okLabel: string;
+  cancelLabel: string;
   danger: boolean;
   resolve: (v: boolean) => void;
 }
 
 interface ConfirmOpts {
   okLabel?: string;
+  cancelLabel?: string;
   danger?: boolean;
 }
 
@@ -70,6 +72,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         setConfirmState({
           msg,
           okLabel: opts?.okLabel ?? "Confirmar",
+          cancelLabel: opts?.cancelLabel ?? "Cancelar",
           danger: opts?.danger ?? false,
           resolve,
         });
@@ -157,7 +160,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </div>
             <div className="modal-footer">
               <button className="btn btn-outline" onClick={() => closeConfirm(false)}>
-                Cancelar
+                {confirmState.cancelLabel}
               </button>
               <button
                 className={`btn ${confirmState.danger ? "btn-danger" : "btn-primary"}`}

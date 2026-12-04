@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Procedimento } from "@/lib/types";
-import { Face, FACES, ehSuperior } from "@/lib/faces";
+import { Face, FACES, ehSuperior, dentesDoTexto } from "@/lib/faces";
 import FacesDente from "@/components/FacesDente";
 
 // ── Dentição permanente (adulto) — notação FDI ───────────────
@@ -137,7 +137,9 @@ export default function Odontograma({
   const denteProcs: Record<string, Procedimento[]> = {};
   procedimentos.forEach((p) => {
     if (p.dente) {
-      const dentes = p.dente.toString().split(",").map((d) => d.trim());
+      // "45 e 44", "45; 44", "45, 44" — o Importar Ficha grava com "e"; separar
+      // só por vírgula fazia o procedimento não aparecer em dente nenhum.
+      const dentes = dentesDoTexto(p.dente);
       dentes.forEach((d) => {
         if (!denteProcs[d]) denteProcs[d] = [];
         denteProcs[d].push(p);
