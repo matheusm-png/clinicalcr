@@ -15,6 +15,7 @@ import {
   FICHA_SAUDE_TODAS, FICHA_TEXTO_LIVRE,
 } from "@/lib/fichaSaude";
 import { dentesDoTexto, facesParaTexto, limparFaces, parseFaces } from "@/lib/faces";
+import { hojeISO } from "@/lib/datas";
 
 // ── "Adicionar fichas" — fila + conferência ─────────────────────
 // Feito para cadastrar MUITAS fichas de papel em sequência:
@@ -28,7 +29,6 @@ import { dentesDoTexto, facesParaTexto, limparFaces, parseFaces } from "@/lib/fa
 // da página ou fechar a aba não perde nada. Salvar é retomável — se der erro
 // no meio, tentar de novo continua de onde parou (não duplica o paciente).
 
-const hojeISO = () => new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd no fuso local
 const MAX_LEITURAS_SIMULTANEAS = 2;
 // Ficha enviada pelo celular há menos que isso provavelmente já está sendo lida
 // pelo próprio celular — esperamos antes de disparar outra leitura (evita pagar 2x).

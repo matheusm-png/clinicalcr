@@ -30,6 +30,7 @@ import {
   SolicitacaoAgendamento,
   Auditoria,
 } from "./types";
+import { hojeISO, vencimentosMensais } from "./datas";
 
 // ============================================================
 // Fachada de dados — agora backada pelo Supabase (Postgres + RLS).
@@ -257,6 +258,7 @@ const fromFinanceiro = (r: any): TransacaoFinanceira => ({
   serieTotal: r.serie_total ?? undefined,
   serieSemFim: r.serie_sem_fim ?? false,
   parcelaId: r.parcela_id ?? undefined,
+  parcelaConciliadaId: r.parcela_conciliada_id ?? undefined,
   criadoEm: r.created_at,
 });
 const toFinanceiro = (t: TransacaoFinanceira) => ({
@@ -277,6 +279,7 @@ const toFinanceiro = (t: TransacaoFinanceira) => ({
         ...(t.serieSemFim ? { serie_sem_fim: true } : {}),
       }
     : {}),
+  ...(t.parcelaConciliadaId ? { parcela_conciliada_id: t.parcelaConciliadaId } : {}),
 });
 
 const fromAgendamento = (r: any): Agendamento => ({
@@ -563,20 +566,41 @@ function semBackend(): boolean {
   return true;
 }
 
+// O Supabase devolve no máximo 1.000 linhas por pedido. Sem isto, passando de
+// 1.000 registros os mais novos sumiam das telas e dos totais sem aviso.
+// `montar` precisa criar a consulta do zero a cada página (já com a ordenação).
+const PAGINA = 1000;
+/* eslint-disable @typescript-eslint/no-explicit-any -- builder do supabase-js é genérico demais para tipar aqui */
+async function buscarTodas(
+  montar: () => any,
+): Promise<{ data: any[]; error: { message: string } | null }> {
+  const out: any[] = [];
+  for (let de = 0; ; de += PAGINA) {
+    const { data, error } = await montar().range(de, de + PAGINA - 1);
+    if (error) return { data: out, error };
+    out.push(...(data ?? []));
+    if (!data || data.length < PAGINA) break;
+  }
+  return { data: out, error: null };
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 async function listTable<T>(
   table: string,
   fromRow: (r: any) => T,
   filter?: { col: string; val: unknown },
 ): Promise<T[]> {
   if (semBackend()) return [];
-  let query = sb().from(table).select("*");
-  if (filter) query = query.eq(filter.col, filter.val);
-  const { data, error } = await query.order("id", { ascending: true });
+  const { data, error } = await buscarTodas(() => {
+    let query = sb().from(table).select("*");
+    if (filter) query = query.eq(filter.col, filter.val);
+    return query.order("id", { ascending: true });
+  });
   if (error) {
     console.error(`[DB] listar ${table}:`, error.message);
     return [];
   }
-  return (data ?? []).map(fromRow);
+  return data.map(fromRow);
 }
 
 async function getTable<T>(
@@ -814,6 +838,16 @@ export const DB = {
       }
       return (data ?? []).length;
     },
+    // Conciliação (0042): diz que esta linha do caixa (planilha) É o pagamento
+    // desta parcela da ficha — assim ele não conta duas vezes nem fica "a conciliar".
+    async conciliar(transacaoId: number, parcelaId: number | null): Promise<void> {
+      if (semBackend()) return;
+      const { error } = await sb()
+        .from("transacoes_financeiras")
+        .update({ parcela_conciliada_id: parcelaId })
+        .eq("id", transacaoId);
+      if (error) throw error;
+    },
     // Import em lote (migração). clinica_id carimbado pelo banco.
     async importar(lista: TransacaoFinanceira[]): Promise<number> {
       if (semBackend()) throw new Error("Supabase não configurado.");
@@ -836,11 +870,10 @@ export const DB = {
       if (semBackend()) return 0;
       const alvo = nomeNormalizado(nome);
       if (!alvo) return 0;
-      const { data, error } = await sb()
-        .from("agendamentos")
-        .select("id, paciente")
-        .is("paciente_id", null);
-      if (error || !data) return 0;
+      const { data, error } = await buscarTodas(() =>
+        sb().from("agendamentos").select("id, paciente").is("paciente_id", null).order("id"),
+      );
+      if (error) return 0;
       const ids = data.filter((a) => nomeNormalizado(a.paciente) === alvo).map((a) => a.id);
       if (!ids.length) return 0;
       const { error: upErr } = await sb().from("agendamentos").update({ paciente_id: pacienteId }).in("id", ids);
@@ -1011,19 +1044,36 @@ export const DB = {
     // Lista contas a receber (com parcelas), opcionalmente por paciente.
     async list(pacienteId?: number | string): Promise<ContaReceber[]> {
       if (semBackend()) return [];
-      let q = sb().from("contas_receber").select("*");
-      if (pacienteId != null) q = q.eq("paciente_id", pacienteId);
-      const { data: contas, error } = await q.order("id", { ascending: false });
+      const { data: contas, error } = await buscarTodas(() => {
+        let q = sb().from("contas_receber").select("*");
+        if (pacienteId != null) q = q.eq("paciente_id", pacienteId);
+        return q.order("id", { ascending: false });
+      });
       if (error) {
         console.error("[DB] listar contas:", error.message);
         return [];
       }
-      const lista = (contas ?? []).map(fromConta);
+      const lista = contas.map(fromConta);
       if (lista.length === 0) return lista;
-      const ids = lista.map((c) => c.id);
-      const { data: parc } = await sb().from("parcelas").select("*").in("conta_id", ids).order("numero");
+      // Parcelas: todas as da clínica de uma vez quando é a lista geral (evita
+      // uma URL gigante com milhares de ids); por paciente, só as das contas dele.
+      const ids = lista.map((c) => c.id!);
+      const parc: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (pacienteId == null) {
+        const r = await buscarTodas(() => sb().from("parcelas").select("*").order("id"));
+        if (r.error) console.error("[DB] listar parcelas:", r.error.message);
+        parc.push(...r.data);
+      } else {
+        for (let i = 0; i < ids.length; i += 200) {
+          const lote = ids.slice(i, i + 200);
+          const r = await buscarTodas(() => sb().from("parcelas").select("*").in("conta_id", lote).order("id"));
+          if (r.error) console.error("[DB] listar parcelas:", r.error.message);
+          parc.push(...r.data);
+        }
+      }
+      parc.sort((a, b) => a.numero - b.numero);
       const porConta: Record<number, Parcela[]> = {};
-      (parc ?? []).forEach((p) => {
+      parc.forEach((p) => {
         const m = fromParcela(p);
         (porConta[m.contaId!] ??= []).push(m);
       });
@@ -1085,7 +1135,7 @@ export const DB = {
         .from("contas_receber").select("id").eq("procedimento_id", p.id).maybeSingle();
       if (e0) throw e0;
       const devePagar = !!p.pago && (p.custo || 0) > 0 && p.status !== "Cancelado";
-      const hoje = new Date().toLocaleDateString("en-CA");
+      const hoje = hojeISO();
       const desc = p.dente ? `${p.procedimento} - uni. ${p.dente}` : p.procedimento;
       if (!devePagar) {
         if (existente) {
@@ -1133,13 +1183,12 @@ export const DB = {
       const n = Math.max(1, numParcelas);
       const base = Math.floor((orc.total / n) * 100) / 100;
       const parcelas: Parcela[] = [];
+      const vencs = vencimentosMensais(primeiroVencimento, n);
       let acumulado = 0;
       for (let i = 1; i <= n; i++) {
         const valor = i === n ? Math.round((orc.total - acumulado) * 100) / 100 : base;
         acumulado += valor;
-        const venc = new Date(primeiroVencimento + "T00:00:00");
-        venc.setMonth(venc.getMonth() + (i - 1));
-        parcelas.push({ numero: i, valor, vencimento: venc.toISOString().split("T")[0], pago: false });
+        parcelas.push({ numero: i, valor, vencimento: vencs[i - 1], pago: false });
       }
       return this.criar(
         {
@@ -1158,7 +1207,7 @@ export const DB = {
       if (semBackend()) return;
       await sb()
         .from("parcelas")
-        .update({ pago: true, pago_em: new Date().toISOString().split("T")[0], forma_pagamento: orNull(formaPagamento) })
+        .update({ pago: true, pago_em: hojeISO(), forma_pagamento: orNull(formaPagamento) })
         .eq("id", parcelaId);
       const { data: pendentes } = await sb().from("parcelas").select("id").eq("conta_id", contaId).eq("pago", false);
       if ((pendentes ?? []).length === 0) {
@@ -1264,7 +1313,9 @@ export const DB = {
     // Caixa de entrada do agendamento online (mais recentes primeiro).
     async list(): Promise<SolicitacaoAgendamento[]> {
       if (semBackend()) return [];
-      const { data, error } = await sb().from("solicitacoes_agendamento").select("*").order("id", { ascending: false });
+      const { data, error } = await buscarTodas(() =>
+        sb().from("solicitacoes_agendamento").select("*").order("id", { ascending: false }),
+      );
       if (error) {
         console.error("[DB] listar solicitações:", error.message);
         return [];

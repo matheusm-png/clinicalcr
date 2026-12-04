@@ -9,6 +9,7 @@ import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
 import EnviarLinkPacienteModal from "@/components/EnviarLinkPacienteModal";
+import { hojeISO } from "@/lib/datas";
 
 // Idade em anos completos — só pra sugerir a dentição do odontograma.
 const idadeEmAnos = (nascimento?: string): number | undefined => {
@@ -75,7 +76,7 @@ export default function OrcamentosPage() {
   // Gerar cobrança a partir do orçamento aprovado
   const [cobranca, setCobranca] = useState<Orcamento | null>(null);
   const [cobParcelas, setCobParcelas] = useState("1");
-  const [cobVenc, setCobVenc] = useState(new Date().toISOString().split("T")[0]);
+  const [cobVenc, setCobVenc] = useState(hojeISO());
 
   useEffect(() => {
     load();
@@ -349,7 +350,7 @@ export default function OrcamentosPage() {
                             <button className="btn btn-primary btn-sm" onClick={() => abrirAprovar(o)}>Aprovar</button>
                           )}
                           {o.status === "aprovado" && (
-                            <button className="btn btn-outline btn-sm" onClick={() => { setCobranca(o); setCobParcelas("1"); setCobVenc(new Date().toISOString().split("T")[0]); }}>
+                            <button className="btn btn-outline btn-sm" onClick={() => { setCobranca(o); setCobParcelas("1"); setCobVenc(hojeISO()); }}>
                               Gerar cobrança
                             </button>
                           )}

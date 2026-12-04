@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { aiChat, aiConfigurado, type AiMessage } from "@/lib/ai";
+import { hojeISO } from "@/lib/datas";
 
-const hoje = () => new Date().toISOString().split("T")[0];
+const hoje = hojeISO; // a Vercel roda em UTC: sem fuso, à noite já era "amanhã"
 
 // Monta um retrato compacto da clínica usando a sessão do usuário (RLS isola por clínica
 // E respeita permissões — ex.: secretária não enxerga financeiro).

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient, adminConfigurado } from "@/lib/supabase/admin";
 import { confirmarPagamento, type WebhookPagamento } from "@/lib/pagamentos/infinitepay";
+import { hojeISO } from "@/lib/datas";
 
 // Webhook público da InfinitePay (sem login — a InfinitePay chama esta URL).
 // NUNCA confiamos só no payload: revalidamos via payment_check antes de dar
@@ -49,7 +50,7 @@ export async function POST(req: Request) {
     .from("parcelas")
     .update({
       pago: true,
-      pago_em: new Date().toISOString().split("T")[0],
+      pago_em: hojeISO(),
       forma_pagamento: body.capture_method === "pix" ? "Pix (InfinitePay)" : "Cartão (InfinitePay)",
       pagto_slug: body.invoice_slug ?? null,
     })

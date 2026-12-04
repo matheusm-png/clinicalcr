@@ -14,6 +14,7 @@ import {
   registroForaDaFaixa,
   imprimirRelatorioFrigobar,
 } from "@/lib/estoque/visa";
+import { hojeISO } from "@/lib/datas";
 
 export default function FrigobarPage() {
   const { showToast, confirm } = useToast();
@@ -44,7 +45,7 @@ export default function FrigobarPage() {
 
   const abrirNovo = () => {
     setEditId(null);
-    setData(new Date().toISOString().split("T")[0]);
+    setData(hojeISO());
     setEntradaHora("");
     setEntradaTemp("");
     setSaidaHora("");

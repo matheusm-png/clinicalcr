@@ -1,18 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { FORMAS_PAGAMENTO, parcelasValidas } from "@/lib/dinheiro";
 import { DB } from "@/lib/db";
 import { ContaReceber, Paciente, Parcela } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
+import { hojeISO, vencimentosMensais } from "@/lib/datas";
 
 const brl = (v: number) => (v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const hoje = () => new Date().toLocaleDateString("en-CA"); // data local (toISOString é UTC)
+const hoje = hojeISO; // data da clínica (toISOString é UTC e vira o dia seguinte às 21h)
 const isAtrasada = (p: Parcela) => !p.pago && !!p.vencimento && p.vencimento < hoje();
 
 // Mesma lista do Financeiro e do prontuário.
-const FORMAS_PAGAMENTO = ["PIX", "Cartão de Crédito", "Cartão de Débito", "Dinheiro", "Boleto"];
+
 
 const dataBR = (iso?: string) => (iso ? new Date(iso + "T00:00:00").toLocaleDateString("pt-BR") : "—");
 
@@ -59,7 +61,8 @@ export default function ReceberPage() {
 
   const nomePaciente = (id: number) => pacientes.find((p) => p.id === id)?.nome ?? "—";
 
-  const todasParcelas = useMemo(() => contas.flatMap((c) => (c.status !== "cancelada" ? c.parcelas ?? [] : [])), [contas]);
+  // Regra única (lib/dinheiro.ts): paga conta sempre; em aberto só de cobrança não cancelada.
+  const todasParcelas = useMemo(() => parcelasValidas(contas), [contas]);
   const totalAberto = todasParcelas.filter((p) => !p.pago).reduce((s, p) => s + p.valor, 0);
   const totalAtrasado = todasParcelas.filter(isAtrasada).reduce((s, p) => s + p.valor, 0);
   const totalRecebido = todasParcelas.filter((p) => p.pago).reduce((s, p) => s + p.valor, 0);
@@ -83,13 +86,12 @@ export default function ReceberPage() {
     const n = Math.max(1, parseInt(numParcelas) || 1);
     const base = Math.floor((total / n) * 100) / 100;
     const parcelas: Parcela[] = [];
+    const vencs = vencimentosMensais(primeiroVenc, n); // 31/01 → 28/02, sem pular mês
     let acc = 0;
     for (let i = 1; i <= n; i++) {
       const v = i === n ? Math.round((total - acc) * 100) / 100 : base;
       acc += v;
-      const d = new Date(primeiroVenc + "T00:00:00");
-      d.setMonth(d.getMonth() + (i - 1));
-      parcelas.push({ numero: i, valor: v, vencimento: d.toISOString().split("T")[0], pago: false });
+      parcelas.push({ numero: i, valor: v, vencimento: vencs[i - 1], pago: false });
     }
     try {
       await DB.contas.criar(
@@ -180,7 +182,11 @@ export default function ReceberPage() {
 
   const cancelar = async (c: ContaReceber) => {
     if (c.id == null) return;
-    if (!(await confirm("Cancelar esta cobrança?", { danger: true, okLabel: "Cancelar cobrança" }))) return;
+    const pagas = (c.parcelas ?? []).filter((p) => p.pago).length;
+    const aviso = pagas
+      ? `Cancelar esta cobrança? As ${pagas} parcela(s) já paga(s) continuam como recebidas (o dinheiro entrou); só as em aberto deixam de ser cobradas.`
+      : "Cancelar esta cobrança? As parcelas em aberto deixam de ser cobradas.";
+    if (!(await confirm(aviso, { danger: true, okLabel: "Cancelar cobrança" }))) return;
     try {
       await DB.contas.cancelar(c.id);
       await load();
@@ -249,7 +255,7 @@ export default function ReceberPage() {
           <div className="stat-card">
             <div>
               <div className="stat-value" style={{ color: "var(--success)" }}>{brl(totalRecebido)}</div>
-              <div className="stat-label">Recebido</div>
+              <div className="stat-label">Recebido (todo o histórico)</div>
             </div>
           </div>
         </div>

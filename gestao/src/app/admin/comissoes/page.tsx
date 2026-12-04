@@ -4,12 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import { DB, dataProcedimento } from "@/lib/db";
 import { Procedimento, Profissional, Paciente, Clinica } from "@/lib/types";
 import Topbar from "@/components/Topbar";
+import SemAcessoCaixa, { useVeCaixa } from "@/components/SemAcessoCaixa";
 import EmptyState from "@/components/EmptyState";
 import { useToast } from "@/components/Toast";
+import { ymd } from "@/lib/datas";
 
 // ── Helpers ───────────────────────────────────────────────
 const brl = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 });
-const isoDia = (d: Date) => d.toISOString().split("T")[0];
+const isoDia = ymd; // sem passar por UTC (às 21h virava o dia seguinte)
 const primeiroDiaMes = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 const ultimoDiaMes = (d: Date) => new Date(d.getFullYear(), d.getMonth() + 1, 0);
 
@@ -62,6 +64,7 @@ function baixarCSV(nomeArquivo: string, linhas: (string | number)[][]) {
 // ── Página ────────────────────────────────────────────────
 export default function ComissoesPage() {
   const { showToast } = useToast();
+  const veCaixa = useVeCaixa(); // secretária não vê o caixa (04/12/2026)
   const [carregando, setCarregando] = useState(true);
   const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
   const [profissionais, setProfissionais] = useState<Profissional[]>([]);
@@ -216,6 +219,8 @@ ${detalhe ? `<h2>Detalhamento</h2><table><thead><tr><th>Profissional</th><th>Pac
       {extra}
     </div>
   );
+
+  if (veCaixa === false) return (<><Topbar title="Comissões" /><SemAcessoCaixa /></>);
 
   return (
     <>

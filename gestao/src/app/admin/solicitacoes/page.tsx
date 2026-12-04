@@ -6,6 +6,7 @@ import { SolicitacaoAgendamento, Profissional } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
+import { hojeISO } from "@/lib/datas";
 
 const PERIODO_LABEL: Record<string, string> = { manha: "Manhã", tarde: "Tarde", qualquer: "Qualquer" };
 const fmtData = (s?: string) => (s ? new Date(s + "T00:00:00").toLocaleDateString("pt-BR") : "—");
@@ -40,7 +41,7 @@ export default function SolicitacoesPage() {
   const visiveis = solicitacoes.filter((s) => filtro === "todas" || s.status === filtro);
 
   const abrirAceitar = (s: SolicitacaoAgendamento) => {
-    setAData(s.dataPreferida || new Date().toISOString().split("T")[0]);
+    setAData(s.dataPreferida || hojeISO());
     setAHora(s.horaPreferida != null ? fmtHora(s.horaPreferida, s.minPreferida) : s.periodo === "tarde" ? "14:00" : "09:00");
     setADur(30);
     setAProc(s.procedimento || "Consulta");

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { parcelaForaDoCaixa } from "@/lib/caixa";
+import { entradasNoPeriodo, receitaPorForma, aReceber as calcAReceber, parcelasValidas } from "@/lib/dinheiro";
+import { hojeISO } from "@/lib/datas";
 import { DB, dataProcedimento } from "@/lib/db";
 import {
   Paciente,
@@ -13,15 +14,17 @@ import {
   Clinica,
 } from "@/lib/types";
 import Topbar from "@/components/Topbar";
+import SemAcessoCaixa, { useVeCaixa } from "@/components/SemAcessoCaixa";
 import EmptyState from "@/components/EmptyState";
 import { useToast } from "@/components/Toast";
+import { ymd } from "@/lib/datas";
 
 // ── Helpers ───────────────────────────────────────────────
 const brl = (v: number) =>
   "R$ " + (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 });
 const pct = (v: number) => `${(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
 
-const isoDia = (d: Date) => d.toISOString().split("T")[0];
+const isoDia = ymd; // sem passar por UTC (às 21h virava o dia seguinte)
 const primeiroDiaMes = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 const ultimoDiaMes = (d: Date) => new Date(d.getFullYear(), d.getMonth() + 1, 0);
 const ymKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -151,6 +154,7 @@ function BarrasHorizontais({ itens }: { itens: { rotulo: string; valor: number; 
 // ── Página ────────────────────────────────────────────────
 export default function RelatoriosPage() {
   const { showToast } = useToast();
+  const veCaixa = useVeCaixa(); // secretária não vê o caixa (04/12/2026)
   const [carregando, setCarregando] = useState(true);
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
   const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
@@ -199,17 +203,21 @@ export default function RelatoriosPage() {
   // ── Cálculos derivados ──────────────────────────────────
   const m = useMemo(() => {
     // Financeiro (datas reais)
-    const finPeriodo = financeiro.filter((f) => noPeriodo(f.data, de, ate));
-    const receitaPaga = finPeriodo.filter((f) => f.tipo === "receita" && f.status === "pago").reduce((s, f) => s + f.valor, 0);
-    const despesaPaga = finPeriodo.filter((f) => f.tipo === "despesa" && f.status === "pago").reduce((s, f) => s + f.valor, 0);
-    const saldo = receitaPaga - despesaPaga;
+    // Regra única do dinheiro (lib/dinheiro.ts) — a mesma do Financeiro e do Dashboard.
+    const resumo = entradasNoPeriodo(financeiro, contas, { de, ate });
+    const receitaPaga = resumo.total;
+    const receitaHistorico = resumo.historico;
+    const despesaPaga = resumo.saidas;
+    const saldo = resumo.saldo;
+    const aConciliar = resumo.aConciliar;
+    const aConciliarQtd = resumo.aConciliarQtd;
 
-    // Parcelas: recebido (pagoEm no período) e em aberto/atraso (snapshot atual)
-    const parcelas = contas.filter((c) => c.status !== "cancelada").flatMap((c) => c.parcelas ?? []);
-    const recebidoParcelas = parcelas.filter((p) => p.pago && noPeriodo(p.pagoEm, de, ate)).reduce((s, p) => s + p.valor, 0);
-    const hojeIso = isoDia(new Date());
-    const aReceber = parcelas.filter((p) => !p.pago).reduce((s, p) => s + p.valor, 0);
-    const emAtraso = parcelas.filter((p) => !p.pago && p.vencimento && p.vencimento < hojeIso).reduce((s, p) => s + p.valor, 0);
+    // Em aberto/atraso (snapshot de hoje)
+    const parcelas = parcelasValidas(contas);
+    const hojeIso = hojeISO();
+    const rec = calcAReceber(contas, hojeIso);
+    const aReceber = rec.aberto;
+    const emAtraso = rec.atrasado;
 
     // Novos pacientes (criadoEm no período)
     const novosPacientes = pacientes.filter((p) => noPeriodo(p.criadoEm, de, ate)).length;
@@ -217,14 +225,8 @@ export default function RelatoriosPage() {
     // Faturamento por mês
     const meses = mesesEntre(de, ate);
     const serieMensal = meses.map((ym) => {
-      const doMes = financeiro.filter((f) => {
-        const d = paraData(f.data);
-        return d && `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` === ym && f.status === "pago";
-      });
-      return {
-        receita: doMes.filter((f) => f.tipo === "receita").reduce((s, f) => s + f.valor, 0),
-        despesa: doMes.filter((f) => f.tipo === "despesa").reduce((s, f) => s + f.valor, 0),
-      };
+      const r = entradasNoPeriodo(financeiro, contas, { mes: ym });
+      return { receita: r.total, despesa: r.saidas };
     });
 
     // Novos pacientes por mês
@@ -272,20 +274,13 @@ export default function RelatoriosPage() {
 
     // ── C7: Financeiro avançado ───────────────────────────
     // Fluxo de caixa por mês: entradas = receitas pagas (caixa) + parcelas pagas
-    // antes de 2026 (histórico sem caixa — ver lib/caixa.ts); saídas = despesas
+    // antes de 2026 (histórico sem caixa — regra em lib/dinheiro.ts); saídas = despesas
     // pagas; previsto = parcelas a vencer no mês.
     let acumulado = 0;
     const fluxo = meses.map((ym) => {
-      const finMes = financeiro.filter((f) => {
-        const d = paraData(f.data);
-        return d && ymKey(d) === ym && f.status === "pago";
-      });
-      const entradasFin = finMes.filter((f) => f.tipo === "receita").reduce((s, f) => s + f.valor, 0);
-      const saidas = finMes.filter((f) => f.tipo === "despesa").reduce((s, f) => s + f.valor, 0);
-      const entradasParc = parcelas
-        .filter((p) => parcelaForaDoCaixa(p) && ymKey(paraData(p.pagoEm)!) === ym)
-        .reduce((s, p) => s + p.valor, 0);
-      const entradas = entradasFin + entradasParc;
+      const r = entradasNoPeriodo(financeiro, contas, { mes: ym });
+      const entradas = r.total;
+      const saidas = r.saidas;
       const previsto = parcelas
         .filter((p) => !p.pago && p.vencimento && ymKey(paraData(p.vencimento)!) === ym)
         .reduce((s, p) => s + p.valor, 0);
@@ -337,20 +332,14 @@ export default function RelatoriosPage() {
     const producaoPorPaciente = pacientesAtendidos > 0 ? producaoTotal / pacientesAtendidos : 0;
 
     // Distribuição da receita recebida no período, por forma de pagamento.
-    const formaMap: Record<string, number> = {};
-    finPeriodo
-      .filter((f) => f.tipo === "receita" && f.status === "pago")
-      .forEach((f) => { const k = f.formaPagto || "Não informado"; formaMap[k] = (formaMap[k] || 0) + f.valor; });
-    parcelas
-      .filter((p) => parcelaForaDoCaixa(p) && noPeriodo(p.pagoEm, de, ate))
-      .forEach((p) => { const k = p.formaPagamento || "Não informado"; formaMap[k] = (formaMap[k] || 0) + p.valor; });
+    const formaMap = receitaPorForma(financeiro, contas, { de, ate });
     const totalDist = Object.values(formaMap).reduce((s, v) => s + v, 0);
     const distForma = Object.entries(formaMap)
       .map(([rotulo, valor]) => ({ rotulo, valor, pct: totalDist > 0 ? (valor / totalDist) * 100 : 0 }))
       .sort((a, b) => b.valor - a.valor);
 
     return {
-      receitaPaga, despesaPaga, saldo, recebidoParcelas, aReceber, emAtraso,
+      receitaPaga, receitaHistorico, despesaPaga, saldo, aConciliar, aConciliarQtd, aReceber, emAtraso,
       novosPacientes, meses, serieMensal, novosPorMes,
       producao, producaoTotal, procPendentes,
       compareceu, faltou, agendado, taxaComparecimento, baseComp,
@@ -371,7 +360,8 @@ export default function RelatoriosPage() {
     linhas.push(["Receitas (pago)", m.receitaPaga.toFixed(2)]);
     linhas.push(["Despesas (pago)", m.despesaPaga.toFixed(2)]);
     linhas.push(["Saldo", m.saldo.toFixed(2)]);
-    linhas.push(["Recebido em parcelas", m.recebidoParcelas.toFixed(2)]);
+    linhas.push(["…das quais histórico das fichas (antes de 2026)", m.receitaHistorico.toFixed(2)]);
+    linhas.push(["Pagamentos de fichas a conciliar (fora do total)", m.aConciliar.toFixed(2)]);
     linhas.push(["A receber (em aberto)", m.aReceber.toFixed(2)]);
     linhas.push(["Em atraso", m.emAtraso.toFixed(2)]);
     linhas.push(["Novos pacientes", m.novosPacientes]);
@@ -492,6 +482,8 @@ export default function RelatoriosPage() {
     </div>
   );
 
+  if (veCaixa === false) return (<><Topbar title="Relatórios" /><SemAcessoCaixa /></>);
+
   return (
     <>
       <Topbar title="Relatórios">
@@ -534,13 +526,22 @@ export default function RelatoriosPage() {
           <>
             {/* KPIs */}
             <div className="stats-grid" style={{ marginBottom: 24 }}>
-              {card("Receitas (pago)", brl(m.receitaPaga), "var(--success)")}
+              {card("Receitas (pago)", brl(m.receitaPaga), "var(--success)", m.receitaHistorico > 0 ? <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>inclui {brl(m.receitaHistorico)} do histórico das fichas</div> : null)}
               {card("Despesas (pago)", brl(m.despesaPaga), "var(--danger)")}
               {card("Saldo do período", brl(m.saldo), m.saldo >= 0 ? "var(--primary)" : "var(--danger)")}
               {card("Novos pacientes", String(m.novosPacientes))}
             </div>
             <div className="stats-grid" style={{ marginBottom: 24 }}>
-              {card("Recebido em parcelas", brl(m.recebidoParcelas), "var(--success)")}
+              {card(
+                "Fichas a conciliar",
+                m.aConciliarQtd > 0 ? brl(m.aConciliar) : "—",
+                m.aConciliarQtd > 0 ? "var(--warning)" : "var(--text-muted)",
+                <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                  {m.aConciliarQtd > 0
+                    ? <><a href="/admin/conciliacao" style={{ color: "var(--primary)", fontWeight: 600 }}>{m.aConciliarQtd} pagamento(s)</a> de 2026 sem par na planilha — fora do total</>
+                    : "Tudo conciliado com o caixa"}
+                </div>,
+              )}
               {card("A receber (em aberto)", brl(m.aReceber), "var(--warning)", m.emAtraso > 0 ? <div style={{ fontSize: 12, color: "var(--danger)", fontWeight: 600, marginTop: 2 }}>{brl(m.emAtraso)} em atraso</div> : null)}
               {card("Comparecimento", m.baseComp > 0 ? pct(m.taxaComparecimento) : "—", "var(--primary)", <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>{m.compareceu} compareceram · {m.faltou} faltaram</div>)}
               {card("Procedimentos pendentes", String(m.procPendentes), "var(--warning)")}

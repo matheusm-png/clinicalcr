@@ -20,6 +20,9 @@ export default function Sidebar() {
   const [userPapel, setUserPapel] = useState("");
   const [userPerms, setUserPerms] = useState<Permissoes>(null);
   const gate = (key: string) => podeVerModulo(userPapel, userPerms, key);
+  // Secretária não vê o caixa (decisão de 04/12/2026): Financeiro, Relatórios,
+  // Conciliação e Comissões saem do menu dela. A Receber continua (dar baixa).
+  const veCaixa = userPapel !== "secretaria";
 
   useEffect(() => {
     // Check initial theme state on client
@@ -228,7 +231,7 @@ export default function Sidebar() {
               Catálogo
             </Link>
           </li>
-          {gate("financeiro") && (<>
+          {gate("financeiro") && veCaixa && (<>
           <li>
             <Link href="/admin/financeiro" className={isActive("/admin/financeiro") ? "active" : ""}>
               <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: "17px", height: "17px" }}>
@@ -244,6 +247,14 @@ export default function Sidebar() {
                 <path d="M7 14l4-4 3 3 5-6" />
               </svg>
               Relatórios
+            </Link>
+          </li>
+          <li>
+            <Link href="/admin/conciliacao" className={isActive("/admin/conciliacao") ? "active" : ""}>
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: "17px", height: "17px" }}>
+                <path d="M7 7h10M7 7l3-3M7 7l3 3M17 17H7M17 17l-3-3M17 17l-3 3" />
+              </svg>
+              Conciliação
             </Link>
           </li>
           </>)}
@@ -278,6 +289,7 @@ export default function Sidebar() {
               A Receber
             </Link>
           </li>
+          {veCaixa && (
           <li>
             <Link href="/admin/comissoes" className={isActive("/admin/comissoes") ? "active" : ""}>
               <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: "17px", height: "17px" }}>
@@ -287,6 +299,7 @@ export default function Sidebar() {
               Comissões
             </Link>
           </li>
+          )}
           </>)}
 
           {/* Controle — o que a Vigilância Sanitária cobra + laboratório */}
