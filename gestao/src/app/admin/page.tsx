@@ -287,11 +287,7 @@ export default function DashboardPage() {
 
   const abrirProntuario = async (pacienteId?: number) => {
     if (!pacienteId) return;
-    const paciente = await DB.pacientes.get(pacienteId);
-    if (paciente) {
-      localStorage.setItem("lcr-selected-paciente", JSON.stringify(paciente));
-      router.push("/admin/prontuario");
-    }
+    router.push(`/admin/prontuario?id=${pacienteId}`);
   };
 
   const alertas = [

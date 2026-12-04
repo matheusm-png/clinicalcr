@@ -29,6 +29,7 @@ export const FICHA_IDENTIFICACAO: { key: string; label: string }[] = [
   { key: "sexo", label: "Sexo" },
   { key: "tel", label: "Tel" },
   { key: "endereco", label: "Endereço" },
+  { key: "numero", label: "Nº" },
   { key: "profissao", label: "Profissão" },
   { key: "indicado_por", label: "Indicado por" },
   { key: "identidade", label: "Identidade" },

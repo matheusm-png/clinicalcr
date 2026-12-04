@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { DB, usuarioAtual, dataProcedimento, nomeNormalizado } from "@/lib/db";
+import { DB, usuarioAtual, dataProcedimento, nomeNormalizado, camposAlterados } from "@/lib/db";
 import { Paciente, Procedimento, Anamnese, Profissional, ModeloAnamnese, ProcedimentoCatalogo, Orcamento, ContaReceber, Agendamento } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import Odontograma, { catProc } from "@/components/Odontograma";
@@ -57,6 +57,8 @@ function ProntuarioContent() {
   const { showToast, confirm } = useToast();
 
   const [paciente, setPaciente] = useState<Paciente | null>(null);
+  // "carregando" | "ok" | "nao-encontrado" | "nenhum" — nunca cair em outro paciente.
+  const [estadoCarga, setEstadoCarga] = useState<"carregando" | "ok" | "nao-encontrado" | "nenhum">("carregando");
   const acessoLogadoRef = useRef<number | null>(null); // evita registrar acesso repetido ao mesmo prontuário
   const [exportando, setExportando] = useState(false);
   const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
@@ -130,28 +132,35 @@ function ProntuarioContent() {
     const idParam = searchParams.get("id");
     let currentPaciente: Paciente | null = null;
 
-    if (idParam) {
-      currentPaciente = await DB.pacientes.get(Number(idParam));
-    } else {
-      // Tentar carregar do localStorage
-      const cached = localStorage.getItem("lcr-selected-paciente");
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          currentPaciente = await DB.pacientes.get(parsed.id);
-        } catch {}
-      }
+    // Sempre o paciente PEDIDO. Antes, se não achasse, abria o primeiro da
+    // lista como se fosse o certo — dava para lançar coisa no paciente errado.
+    let idPedido: number | null = idParam ? Number(idParam) : null;
+    if (idPedido == null) {
+      try {
+        const cached = localStorage.getItem("lcr-selected-paciente");
+        if (cached) idPedido = Number(JSON.parse(cached).id) || null;
+      } catch {}
     }
-
-    // Fallback para o primeiro paciente da lista
+    if (idPedido == null) {
+      setPaciente(null);
+      setEstadoCarga("nenhum");
+      return;
+    }
+    // Trocou de paciente: limpa a tela antes de carregar (não mostra dados do anterior).
+    if (paciente?.id !== idPedido) {
+      setPaciente(null);
+      setEstadoCarga("carregando");
+    }
+    currentPaciente = await DB.pacientes.get(idPedido);
     if (!currentPaciente) {
-      const list = await DB.pacientes.list();
-      if (list.length > 0) {
-        currentPaciente = list[0];
-      }
+      try { localStorage.removeItem("lcr-selected-paciente"); } catch {}
+      setPaciente(null);
+      setEstadoCarga("nao-encontrado");
+      return;
     }
 
     if (currentPaciente) {
+      setEstadoCarga("ok");
       setPaciente(currentPaciente);
       // LGPD: registra o acesso ao prontuário (uma vez por paciente aberto).
       if (currentPaciente.id && acessoLogadoRef.current !== currentPaciente.id) {
@@ -193,9 +202,17 @@ function ProntuarioContent() {
   };
 
   if (!paciente) {
+    if (estadoCarga === "carregando") {
+      return <div className="page-content" style={{ textAlign: "center", padding: "40px", color: "var(--text-muted)" }}>Carregando paciente…</div>;
+    }
     return (
       <div className="page-content" style={{ textAlign: "center", padding: "40px" }}>
-        <h3>Nenhum paciente selecionado</h3>
+        <h3>{estadoCarga === "nao-encontrado" ? "Paciente não encontrado" : "Nenhum paciente selecionado"}</h3>
+        {estadoCarga === "nao-encontrado" && (
+          <p style={{ color: "var(--text-muted)", fontSize: 13.5, marginTop: 6 }}>
+            Ele pode ter sido excluído ou mesclado com outro cadastro. Escolha o paciente na lista.
+          </p>
+        )}
         <Link href="/admin/pacientes" className="btn btn-primary" style={{ marginTop: "16px" }}>
           Ir para Pacientes
         </Link>
@@ -262,29 +279,17 @@ function ProntuarioContent() {
       custo: it.custo ? Number(it.custo) : 0,
     }));
 
-    // Procedimento pago lançado aqui vira cobrança quitada (como na importação de
-    // ficha), senão o "Total Recebido", A Receber e Relatórios não o enxergam.
-    // Só na passagem para pago: novo, ou edição de um que estava em aberto.
-    // Edição de um que veio de orçamento (paciente tem cobrança de orçamento) não
-    // gera — ele já é cobrado pelas parcelas do orçamento.
+    // Procedimento pago tem a SUA cobrança quitada (ligada a ele, migration 0041):
+    // marcar pago cria, mudar valor/data/forma atualiza, desmarcar apaga — e o
+    // caixa acompanha. O de orçamento não gera (é cobrado pelas parcelas dele).
     const anterior = editProcId ? procedimentos.find((p) => p.id === editProcId) : undefined;
-    const temCobrancaDeOrcamento = contasPac.some((c) => c.orcamentoId != null);
-    const geraCobranca = (r: Procedimento) =>
-      !!r.pago && r.custo > 0 && r.status !== "Cancelado" &&
-      (!r.id || (!anterior?.pago && !temCobrancaDeOrcamento));
 
     let salvos = 0;
     try {
       // Em sequência (não Promise.all) para a lista sair na ordem digitada.
       for (const r of registros) {
-        await DB.procedimentos.save(r);
-        if (geraCobranca(r)) {
-          const desc = r.dente ? `${r.procedimento} - uni. ${r.dente}` : r.procedimento;
-          await DB.contas.criar(
-            { pacienteId: r.pacienteId, descricao: desc, valorTotal: r.custo, status: "quitada", nfEmitida: !!r.nfEmitida },
-            [{ numero: 1, valor: r.custo, pago: true, pagoEm: r.data || hojeLocalISO(), formaPagamento: r.formaPagto }],
-          );
-        }
+        const salvo = await DB.procedimentos.save(anterior?.orcamentoId && r.id ? { ...r, orcamentoId: anterior.orcamentoId } : r);
+        await DB.contas.sincronizarDoProcedimento({ ...salvo, orcamentoId: anterior?.orcamentoId ?? salvo.orcamentoId });
         salvos++;
       }
 
@@ -296,7 +301,7 @@ function ProntuarioContent() {
         const atual = paciente.proximaRevisao || "";
         const ehFuturo = procRetornoEm >= hoje;
         if (ehFuturo && (!atual || procRetornoEm < atual)) {
-          await DB.pacientes.save({ ...paciente, proximaRevisao: procRetornoEm });
+          await DB.pacientes.atualizar(paciente.id!, { proximaRevisao: procRetornoEm });
         }
       }
 
@@ -325,7 +330,9 @@ function ProntuarioContent() {
       custo: p.custo != null ? String(p.custo) : "",
       mostrarFaces: !!p.faces && Object.keys(p.faces).length > 0,
     }]);
-    setProcEstado(p.estado || (p.status === "Concluído" ? "realizado" : "a-realizar"));
+    // Pré-existente é gravado como "Cancelado" (ver Odontograma): sem este caso,
+    // abrir para editar mostrava "A realizar" e salvar mudava o dente.
+    setProcEstado(p.status === "Concluído" ? "realizado" : p.status === "Cancelado" ? "pre-existente" : "a-realizar");
     setProcProfId(p.profissionalId ? String(p.profissionalId) : "");
     setProcObs(p.obs || "");
     setProcData(p.data || (p.criadoEm ? String(p.criadoEm).slice(0, 10) : hojeLocalISO()));
@@ -368,8 +375,14 @@ function ProntuarioContent() {
 
   const handleRemoveProcedimento = async (id?: number) => {
     if (id == null) return;
-    if (await confirm("Deseja remover este procedimento?", { danger: true, okLabel: "Remover" })) {
+    const cobranca = await DB.contas.doProcedimento(id);
+    const msg = cobranca
+      ? `Este procedimento tem pagamento registrado (${brl(cobranca.valorTotal)}). Remover o procedimento remove também o pagamento ` +
+        `(sai de A Receber e do caixa). Continuar?`
+      : "Deseja remover este procedimento?";
+    if (await confirm(msg, { danger: true, okLabel: cobranca ? "Remover os dois" : "Remover" })) {
       try {
+        if (cobranca) await DB.contas.remove(cobranca.id);
         await DB.procedimentos.remove(id);
         setIsFichaDenteOpen(false);
         await loadPaciente();
@@ -384,7 +397,7 @@ function ProntuarioContent() {
   const aplicarStatusMassa = async (estado: "a-realizar" | "realizado" | "pre-existente") => {
     const status = estado === "realizado" ? "Concluído" : estado === "a-realizar" ? "Pendente" : "Cancelado";
     const alvo = procedimentos.filter((p: any) => {
-      const dentes = p.dente?.toString().split(",").map((d: any) => d.trim()) || [];
+      const dentes = dentesDoTexto(p.dente);
       return dentes.some((d: string) => selectedTeeth.has(d));
     });
     if (alvo.length === 0) {
@@ -392,7 +405,10 @@ function ProntuarioContent() {
       return;
     }
     try {
-      await Promise.all(alvo.map((p) => DB.procedimentos.save({ ...p, status })));
+      for (const p of alvo) {
+        const salvo = await DB.procedimentos.save({ ...p, status });
+        await DB.contas.sincronizarDoProcedimento({ ...salvo, orcamentoId: p.orcamentoId });
+      }
       setSelectedTeeth(new Set());
       await loadPaciente();
       showToast(`${alvo.length} procedimento(s) atualizado(s).`, "success");
@@ -404,7 +420,7 @@ function ProntuarioContent() {
   const handleDenteClick = (num: string, hasProcs: boolean) => {
     setSelectedDenteNum(num);
     const procsDente = procedimentos.filter((p: any) => {
-      const dentes = p.dente?.toString().split(",").map((d: any) => d.trim()) || [];
+      const dentes = dentesDoTexto(p.dente);
       return dentes.includes(num);
     });
 
@@ -432,7 +448,7 @@ function ProntuarioContent() {
     };
 
     try {
-      await DB.pacientes.save(updatedPaciente);
+      await DB.pacientes.atualizar(paciente.id!, camposAlterados(paciente, updatedPaciente));
       setIsEditProfileOpen(false);
       await loadPaciente();
       showToast("Dados do paciente atualizados.", "success");
@@ -443,7 +459,7 @@ function ProntuarioContent() {
 
   // Filtrar procedimentos do dente selecionado para exibir no modal de ficha do dente
   const procsDenteSelecionado = procedimentos.filter((p: any) => {
-    const dentes = p.dente?.toString().split(",").map((d: any) => d.trim()) || [];
+    const dentes = dentesDoTexto(p.dente);
     return dentes.includes(selectedDenteNum);
   });
 
@@ -1060,7 +1076,8 @@ function ProntuarioContent() {
                     <tbody>
                       {anamneses.map((a: any) => (
                         <tr key={a.id} onClick={() => setAnamneseView(a)} style={{ cursor: "pointer" }}>
-                          <td>{a.criadoEm ? new Date(a.criadoEm).toLocaleDateString("pt-BR") : "—"}</td>
+                          {/* Data da ficha (no retroativo é a data do papel, não a da digitação). */}
+                          <td>{dataBR(a.data || a.criadoEm)}</td>
                           <td>{a.respostas?._modelo || "Anamnese Odontológica Padrão"}</td>
                           <td>{a.respostas?._autor || a.autor || "—"}</td>
                           <td onClick={(e) => e.stopPropagation()}>

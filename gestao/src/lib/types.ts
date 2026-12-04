@@ -57,6 +57,8 @@ export interface Procedimento {
   // Retorno combinado para este procedimento
   retornoEm?: string;
   retornoObs?: string;
+  // Gerado por orçamento aprovado (0041): é cobrado pelas parcelas do orçamento.
+  orcamentoId?: number;
   criadoEm?: string;
 }
 
@@ -337,6 +339,7 @@ export interface ContaReceber {
   valorTotal: number;
   status: 'aberta' | 'quitada' | 'cancelada';
   nfEmitida?: boolean; // NF emitida para este recebimento (marcador simples sim/não)
+  procedimentoId?: number; // cobrança gerada por um procedimento pago (0041)
   criadoEm?: string;
   parcelas?: Parcela[];
 }
