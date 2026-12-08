@@ -355,42 +355,68 @@ export default function PacientesPage() {
     }
   };
 
+  // "Excluir" manda para a LIXEIRA (30 dias, dá para restaurar). Nada é apagado
+  // na hora — antes, um clique apagava procedimentos, anamneses e anexos sem volta.
   const handleDelete = async (p: Paciente) => {
     if (p.id == null) return;
-    // Paciente com cobrança tem histórico de dinheiro: excluir apagaria o caixa
-    // junto. Oferece inativar (o banco também recusa a exclusão — migration 0040).
+    const ok = await confirm(
+      `Mover "${p.nome}" para a lixeira?\n\nEle some da lista e dos agendamentos novos, mas nada é apagado: ` +
+        `fica 30 dias na lixeira e você pode restaurar quando quiser. Passados os 30 dias, é apagado de vez ` +
+        `(exceto quem tem pagamentos registrados, que nunca é apagado).\n\nSe ele só não atende mais, prefira "Inativo" no cadastro.`,
+      { okLabel: "Mover para a lixeira", danger: true },
+    );
+    if (!ok) return;
+    try {
+      await DB.pacientes.paraLixeira(p.id);
+      DB.auditoria.registrar("exclusao", "paciente", p.id, `${p.nome} → lixeira`);
+      await loadData();
+      showToast("Paciente movido para a lixeira.", "success");
+    } catch {
+      showToast("Não foi possível mover para a lixeira.", "error");
+    }
+  };
+
+  // ── Lixeira ──
+  const [lixeiraOpen, setLixeiraOpen] = useState(false);
+  const [lixeira, setLixeira] = useState<Paciente[]>([]);
+  const [agoraLixeira, setAgoraLixeira] = useState(0); // "agora" fixado ao abrir (Date.now() não pode ser chamado no render)
+  const abrirLixeira = async () => {
+    setLixeira(await DB.pacientes.listarLixeira());
+    setAgoraLixeira(Date.now());
+    setLixeiraOpen(true);
+  };
+  const diasRestantes = (p: Paciente) =>
+    p.excluidoEm ? Math.max(0, 30 - Math.floor((agoraLixeira - new Date(p.excluidoEm).getTime()) / 86400000)) : 30;
+  const restaurar = async (p: Paciente) => {
+    if (p.id == null) return;
+    try {
+      await DB.pacientes.restaurar(p.id);
+      DB.auditoria.registrar("edicao", "paciente", p.id, `${p.nome} restaurado da lixeira`);
+      setLixeira(await DB.pacientes.listarLixeira());
+      await loadData();
+      showToast(`"${p.nome}" restaurado.`, "success");
+    } catch {
+      showToast("Não foi possível restaurar.", "error");
+    }
+  };
+  const apagarDeVez = async (p: Paciente) => {
+    if (p.id == null) return;
     if (await DB.pacientes.temFinanceiro(p.id)) {
-      if (p.status === "Inativo") {
-        showToast("Este paciente tem histórico financeiro e não pode ser excluído. Ele já está inativo.", "info");
-        return;
-      }
-      const inativar = await confirm(
-        `"${p.nome}" tem cobranças/pagamentos registrados e não pode ser excluído (o dinheiro sumiria do caixa).\n\n` +
-          `Marcar como INATIVO? Ele sai da lista de ativos e todo o histórico continua guardado.`,
-        { okLabel: "Inativar", cancelLabel: "Cancelar" },
-      );
-      if (!inativar) return;
-      try {
-        await DB.pacientes.atualizar(p.id, { status: "Inativo" });
-        await loadData();
-        showToast("Paciente inativado.", "success");
-      } catch {
-        showToast("Não foi possível inativar o paciente.", "error");
-      }
+      showToast("Este paciente tem pagamentos registrados e não pode ser apagado de vez (o dinheiro sumiria do caixa). Restaure e deixe como Inativo.", "error");
       return;
     }
     const ok = await confirm(
-      `Excluir o paciente "${p.nome}"? Isso apaga também procedimentos, anamneses, evoluções, documentos, ` +
-        `anexos e orçamentos dele. Não dá para desfazer.\n\nSe ele só não atende mais, prefira "Inativo" no cadastro.`,
-      { danger: true, okLabel: "Excluir" },
+      `Apagar "${p.nome}" DE VEZ? Procedimentos, anamneses, evoluções, documentos, anexos e orçamentos dele serão apagados e não dá para recuperar.`,
+      { okLabel: "Apagar de vez", danger: true },
     );
     if (!ok) return;
     try {
       await DB.pacientes.remove(p.id);
-      await loadData();
-      showToast("Paciente excluído.", "success");
+      DB.auditoria.registrar("exclusao", "paciente", p.id, `${p.nome} apagado definitivamente`);
+      setLixeira(await DB.pacientes.listarLixeira());
+      showToast("Paciente apagado definitivamente.", "success");
     } catch {
-      showToast("Não foi possível excluir o paciente.", "error");
+      showToast("Não foi possível apagar.", "error");
     }
   };
 
@@ -459,6 +485,13 @@ export default function PacientesPage() {
             <path d="M4 6h16M4 12h16M4 18h16M8 3v3M8 15v3" />
           </svg>
           Numerar prontuários
+        </button>
+        <button className="btn btn-outline" onClick={abrirLixeira} title="Pacientes excluídos (ficam 30 dias)">
+          <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: 15, height: 15 }}>
+            <polyline points="3 6 5 6 21 6" />
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+          </svg>
+          Lixeira
         </button>
         <button className="btn btn-primary" onClick={handleOpenNewModal}>
           <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: 15, height: 15 }}>
@@ -613,6 +646,48 @@ export default function PacientesPage() {
             </div>
           )}
         </div>
+
+        {/* Modal Lixeira */}
+        {lixeiraOpen && (
+          <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setLixeiraOpen(false)}>
+            <div className="modal" style={{ maxWidth: 560 }}>
+              <div className="modal-header">
+                <span className="modal-title">Lixeira de pacientes</span>
+                <button className="modal-close" onClick={() => setLixeiraOpen(false)}>&times;</button>
+              </div>
+              <div className="modal-body">
+                <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 12, lineHeight: 1.5 }}>
+                  Pacientes excluídos ficam aqui por 30 dias. Restaurar traz tudo de volta (prontuário, anamneses, pagamentos).
+                  Depois de 30 dias são apagados de vez, exceto quem tem pagamentos registrados.
+                </p>
+                {lixeira.length === 0 ? (
+                  <div style={{ textAlign: "center", padding: 24, color: "var(--text-muted)" }}>A lixeira está vazia.</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {lixeira.map((p) => (
+                      <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px" }}>
+                        <div>
+                          <strong style={{ fontSize: 13.5 }}>{p.nome}</strong>
+                          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                            excluído em {p.excluidoEm ? new Date(p.excluidoEm).toLocaleDateString("pt-BR") : "—"}
+                            {p.excluidoPor ? ` por ${p.excluidoPor}` : ""} · {diasRestantes(p)} dia(s) restante(s)
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button className="btn btn-primary btn-sm" onClick={() => restaurar(p)}>Restaurar</button>
+                          <button className="btn btn-outline btn-sm" style={{ color: "var(--danger)" }} onClick={() => apagarDeVez(p)}>Apagar de vez</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-primary" onClick={() => setLixeiraOpen(false)}>Fechar</button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal Mesclar */}
         {mesclarDe && (

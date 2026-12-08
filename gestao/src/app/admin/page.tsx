@@ -9,6 +9,7 @@ import { DB, dataProcedimento } from "@/lib/db";
 import { Paciente, Agendamento, TransacaoFinanceira, ContaReceber, Protese, ItemEstoque, Procedimento, Orcamento } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useVeCaixa } from "@/components/SemAcessoCaixa";
+import { ABRIR_RESUMO_EVENT } from "@/components/ResumoDoDia";
 import EmptyState from "@/components/EmptyState";
 import { ABRIR_ASSISTENTE_EVENT } from "@/components/AssistenteFlutuante";
 
@@ -342,7 +343,11 @@ export default function DashboardPage() {
 
   return (
     <>
-      <Topbar title="Início" />
+      <Topbar title="Início">
+        <button className="btn btn-outline btn-sm" onClick={() => window.dispatchEvent(new Event(ABRIR_RESUMO_EVENT))}>
+          Resumo do dia
+        </button>
+      </Topbar>
 
       <main className="page-content">
         {/* Destaque Assistente IA */}

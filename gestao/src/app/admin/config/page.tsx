@@ -12,7 +12,7 @@ const CORES = ["#0f766e", "#2563EB", "#7C3AED", "#DB2777", "#EA580C", "#CA8A04",
 
 export default function ConfigPage() {
   const { showToast, confirm } = useToast();
-  const [tab, setTab] = useState<"clinica" | "agenda" | "documentos" | "anamnese" | "profissionais" | "usuarios">("clinica");
+  const [tab, setTab] = useState<"clinica" | "agenda" | "documentos" | "anamnese" | "profissionais" | "usuarios" | "preferencias">("clinica");
 
   const [clinica, setClinica] = useState<Clinica | null>(null);
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
@@ -210,6 +210,24 @@ export default function ConfigPage() {
     }
   };
 
+  // Preferência pessoal: resumo do dia ao abrir (padrão ligado)
+  const [resumoLigado, setResumoLigado] = useState<boolean | null>(null);
+  useEffect(() => {
+    DB.preferencias.get().then((p) => setResumoLigado(p.resumo_ao_abrir !== false));
+    const aba = new URLSearchParams(window.location.search).get("aba");
+    if (aba === "preferencias") setTimeout(() => setTab("preferencias"), 0);
+  }, []);
+  const alternarResumo = async (ligado: boolean) => {
+    setResumoLigado(ligado);
+    try {
+      await DB.preferencias.salvar({ resumo_ao_abrir: ligado });
+      showToast(ligado ? "Resumo do dia ligado." : "Resumo do dia desligado.", "success");
+    } catch {
+      setResumoLigado(!ligado);
+      showToast("Não foi possível salvar a preferência.", "error");
+    }
+  };
+
   const setCampo = (k: keyof Clinica, v: string) => setClinica((c) => (c ? { ...c, [k]: v } : c));
   const setCampoNum = (k: keyof Clinica, v: number) => setClinica((c) => (c ? { ...c, [k]: v } : c));
 
@@ -309,6 +327,7 @@ export default function ConfigPage() {
           <button className={`tab-btn ${tab === "anamnese" ? "active" : ""}`} onClick={() => setTab("anamnese")}>Anamnese</button>
           <button className={`tab-btn ${tab === "profissionais" ? "active" : ""}`} onClick={() => setTab("profissionais")}>Profissionais</button>
           <button className={`tab-btn ${tab === "usuarios" ? "active" : ""}`} onClick={() => setTab("usuarios")}>Usuários</button>
+          <button className={`tab-btn ${tab === "preferencias" ? "active" : ""}`} onClick={() => setTab("preferencias")}>Minhas preferências</button>
         </div>
 
         {tab === "clinica" && clinica && (
@@ -645,6 +664,32 @@ export default function ConfigPage() {
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {tab === "preferencias" && (
+          <div className="card" style={{ maxWidth: 640 }}>
+            <div className="card-header"><span className="card-title">Minhas preferências</span></div>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", padding: "0 16px", lineHeight: 1.5 }}>
+              Valem só para o seu usuário — cada pessoa liga ou desliga as suas.
+            </p>
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: 16, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={resumoLigado ?? false}
+                disabled={resumoLigado === null}
+                onChange={(e) => alternarResumo(e.target.checked)}
+                style={{ marginTop: 3 }}
+              />
+              <span>
+                <strong style={{ fontSize: 14 }}>Mostrar o resumo do dia ao abrir o sistema</strong>
+                <span style={{ display: "block", fontSize: 12.5, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.5 }}>
+                  Um aviso uma vez por dia com as consultas de hoje, pagamentos em atraso, retornos, aniversariantes,
+                  próteses atrasadas e estoque. Só aparece quando há algo a mostrar. Você pode abrir quando quiser pelo botão
+                  &quot;Resumo do dia&quot; no Dashboard.
+                </span>
+              </span>
+            </label>
           </div>
         )}
 
