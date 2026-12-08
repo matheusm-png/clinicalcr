@@ -13,6 +13,7 @@ import { Face, FacesPorDente, dentesDoTexto, denteValido, denteComFaces, limparF
 import { useToast } from "@/components/Toast";
 import { exportarPaciente, baixarJson } from "@/lib/lgpd/exportar";
 import AnaliseRiscoIA from "@/components/AnaliseRiscoIA";
+import AlertaSaude from "@/components/AlertaSaude";
 import AnamneseViewModal from "@/components/AnamneseViewModal";
 import EnviarLinkPacienteModal from "@/components/EnviarLinkPacienteModal";
 import EvolucoesTab from "@/components/EvolucoesTab";
@@ -212,7 +213,7 @@ function ProntuarioContent() {
         <h3>{estadoCarga === "nao-encontrado" ? "Paciente não encontrado" : "Nenhum paciente selecionado"}</h3>
         {estadoCarga === "nao-encontrado" && (
           <p style={{ color: "var(--text-muted)", fontSize: 13.5, marginTop: 6 }}>
-            Ele pode ter sido excluído ou mesclado com outro cadastro. Escolha o paciente na lista.
+            Ele pode estar na lixeira (Pacientes › Lixeira) ou ter sido mesclado com outro cadastro. Escolha o paciente na lista.
           </p>
         )}
         <Link href="/admin/pacientes" className="btn btn-primary" style={{ marginTop: "16px" }}>
@@ -673,6 +674,9 @@ function ProntuarioContent() {
             </div>
           </div>
         </div>
+
+        {/* Alertas de saúde (da anamnese mais recente): alergia, anestesia, condições */}
+        {anamneses.length > 0 && <AlertaSaude anamneses={anamneses} onVerAnamnese={() => setActiveTab("anamnese")} />}
 
         {/* Alerta anamnese */}
         {anamneses.length === 0 && (

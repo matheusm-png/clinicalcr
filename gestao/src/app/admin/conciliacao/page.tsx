@@ -55,7 +55,7 @@ export default function ConciliacaoPage() {
   const [escolha, setEscolha] = useState<Record<number, string>>({}); // parcelaId → transacaoId escolhida à mão
 
   const load = async () => {
-    const [t, c, p] = await Promise.all([DB.financeiro.list(), DB.contas.list(), DB.pacientes.list()]);
+    const [t, c, p] = await Promise.all([DB.financeiro.list(), DB.contas.list(), DB.pacientes.list({ comLixeira: true })]);
     setCaixa(t);
     setContas(c);
     setPacientes(p);

@@ -93,6 +93,8 @@ const fromPaciente = (r: any): Paciente => ({
   // Só leitura aqui (toPaciente não grava): quem responde é o paciente, pelo link.
   autorizaImagem: r.autoriza_imagem ?? undefined,
   autorizaImagemEm: r.autoriza_imagem_em ?? undefined,
+  excluidoEm: r.excluido_em ?? undefined,
+  excluidoPor: r.excluido_por ?? undefined,
   criadoEm: r.created_at,
 });
 const toPaciente = (p: Paciente) => ({
@@ -138,6 +140,7 @@ const COLUNA_PACIENTE: Partial<Record<keyof Paciente, string>> = {
   cidade: "cidade", uf: "uf", proximaRevisao: "proxima_revisao", prontuario: "prontuario",
   consentimentoLgpd: "consentimento_lgpd", consentimentoLgpdEm: "consentimento_lgpd_em",
   consentimentoLgpdVersao: "consentimento_lgpd_versao", consentimentoWhatsapp: "consentimento_whatsapp",
+  excluidoEm: "excluido_em", excluidoPor: "excluido_por",
 };
 
 // Só os campos de `depois` que são diferentes de `antes` (para salvar a edição
@@ -361,6 +364,7 @@ const fromEstoque = (r: any): ItemEstoque => ({
   lote: r.lote ?? "",
   dataFabricacao: r.data_fabricacao ?? "",
   dataValidade: r.data_validade ?? "",
+  custoUnitario: r.custo_unitario != null ? Number(r.custo_unitario) : undefined,
   criadoEm: r.created_at,
 });
 const toEstoque = (i: ItemEstoque) => ({
@@ -375,6 +379,7 @@ const toEstoque = (i: ItemEstoque) => ({
   lote: orNull(i.lote),
   data_fabricacao: orNull(i.dataFabricacao),
   data_validade: orNull(i.dataValidade),
+  custo_unitario: i.custoUnitario ?? null,
 });
 
 const fromFrigobar = (r: any): FrigobarRegistro => ({
@@ -667,8 +672,52 @@ async function removeTable(table: string, id: number | string): Promise<void> {
 // ─── API pública (mesma forma de antes, agora async) ──────
 export const DB = {
   pacientes: {
-    list: () => listTable<Paciente>("pacientes", fromPaciente),
-    get: (id: number | string) => getTable<Paciente>("pacientes", fromPaciente, id),
+    // Só os pacientes que NÃO estão na lixeira. `comLixeira: true` traz todos
+    // (para mostrar o nome em telas de dinheiro, que continuam mostrando a cobrança).
+    async list(opts?: { comLixeira?: boolean }): Promise<Paciente[]> {
+      if (semBackend()) return [];
+      const { data, error } = await buscarTodas(() => {
+        const q = sb().from("pacientes").select("*");
+        return (opts?.comLixeira ? q : q.is("excluido_em", null)).order("id", { ascending: true });
+      });
+      if (error) {
+        console.error("[DB] listar pacientes:", error.message);
+        return [];
+      }
+      return data.map(fromPaciente);
+    },
+    // Paciente na lixeira conta como "não encontrado" (não abre prontuário).
+    async get(id: number | string): Promise<Paciente | null> {
+      const p = await getTable<Paciente>("pacientes", fromPaciente, id);
+      return p && !p.excluidoEm ? p : null;
+    },
+    // ── Lixeira (30 dias) ──
+    async listarLixeira(): Promise<Paciente[]> {
+      if (semBackend()) return [];
+      const { data, error } = await buscarTodas(() =>
+        sb().from("pacientes").select("*").not("excluido_em", "is", null).order("excluido_em", { ascending: false }),
+      );
+      if (error) {
+        console.error("[DB] listar lixeira:", error.message);
+        return [];
+      }
+      return data.map(fromPaciente);
+    },
+    // "Excluir": manda para a lixeira. Nada é apagado.
+    async paraLixeira(id: number): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const u = await usuarioAtual();
+      const { error } = await sb()
+        .from("pacientes")
+        .update({ excluido_em: new Date().toISOString(), excluido_por: u?.nome ?? null })
+        .eq("id", id);
+      if (error) throw error;
+    },
+    async restaurar(id: number): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { error } = await sb().from("pacientes").update({ excluido_em: null, excluido_por: null }).eq("id", id);
+      if (error) throw error;
+    },
     save: (p: Paciente) => saveTable<Paciente>("pacientes", toPaciente, fromPaciente, p),
     remove: (id: number | string) => removeTable("pacientes", id),
     // Junta o duplicado `remover` no `manter` (tudo dele passa para o que fica).
@@ -1766,6 +1815,26 @@ export const DB = {
     get: (id: number | string) => getTable<Documento>("documentos", fromDocumento, id),
     save: (d: Documento) => saveTable<Documento>("documentos", toDocumento, fromDocumento, d),
     remove: (id: number | string) => removeTable("documentos", id),
+  },
+
+  // Preferências do usuário logado (0045): cada um liga/desliga as suas.
+  preferencias: {
+    async get(): Promise<Record<string, unknown>> {
+      if (semBackend()) return {};
+      const u = await usuarioAtual();
+      if (!u) return {};
+      const { data } = await sb().from("profiles").select("preferencias").eq("id", u.id).maybeSingle();
+      return (data?.preferencias as Record<string, unknown>) ?? {};
+    },
+    // Mescla `patch` nas preferências atuais (não apaga as outras).
+    async salvar(patch: Record<string, unknown>): Promise<void> {
+      if (semBackend()) return;
+      const u = await usuarioAtual();
+      if (!u) throw new Error("Sem sessão.");
+      const atual = await DB.preferencias.get();
+      const { error } = await sb().from("profiles").update({ preferencias: { ...atual, ...patch } }).eq("id", u.id);
+      if (error) throw error;
+    },
   },
 
   usuarios: {

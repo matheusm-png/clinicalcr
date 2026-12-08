@@ -33,6 +33,9 @@ export interface Paciente {
   // link /p/[token]; só leitura no app. undefined = nunca respondeu.
   autorizaImagem?: boolean;
   autorizaImagemEm?: string;
+  // Lixeira (0044): preenchido = excluído, some das listas por 30 dias.
+  excluidoEm?: string;
+  excluidoPor?: string;
   criadoEm?: string;
 }
 
@@ -376,6 +379,7 @@ export interface ItemEstoque {
   lote?: string;
   dataFabricacao?: string; // 'yyyy-mm-dd'
   dataValidade?: string;   // 'yyyy-mm-dd'
+  custoUnitario?: number;  // R$ por unidade (0046) — base do patrimônio em estoque
   criadoEm?: string;
 }
 

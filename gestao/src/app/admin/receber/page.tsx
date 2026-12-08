@@ -63,7 +63,7 @@ export default function ReceberPage() {
   useEffect(() => { load(); }, []);
 
   const load = async () => {
-    const [cs, ps] = await Promise.all([DB.contas.list(), DB.pacientes.list()]);
+    const [cs, ps] = await Promise.all([DB.contas.list(), DB.pacientes.list({ comLixeira: true })]);
     setContas(cs);
     setPacientes(ps);
   };

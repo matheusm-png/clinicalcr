@@ -6,12 +6,14 @@ import { DB } from "@/lib/db";
 import { EstoqueMovimento, ItemEstoque } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
+import { useVeCaixa } from "@/components/SemAcessoCaixa";
 import EmptyState from "@/components/EmptyState";
 import { situacaoValidade, imprimirRelatorioEstoque } from "@/lib/estoque/visa";
 import { hojeISO } from "@/lib/datas";
 
 export default function EstoquePage() {
   const { showToast, confirm } = useToast();
+  const veCaixa = useVeCaixa(); // valores em R$ não aparecem para a secretária
   const [items, setItems] = useState<ItemEstoque[]>([]);
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState(""); // "" | "odontologico" | "limpeza" | "baixo"
@@ -34,6 +36,7 @@ export default function EstoquePage() {
   const [lote, setLote] = useState("");
   const [dataFabricacao, setDataFabricacao] = useState("");
   const [dataValidade, setDataValidade] = useState("");
+  const [custo, setCusto] = useState(""); // custo unitário (R$)
 
   // Movimentação Form State
   const [selectedItem, setSelectedItem] = useState<ItemEstoque | null>(null);
@@ -66,6 +69,7 @@ export default function EstoquePage() {
       setLote(item.lote || "");
       setDataFabricacao(item.dataFabricacao || "");
       setDataValidade(item.dataValidade || "");
+      setCusto(item.custoUnitario != null ? String(item.custoUnitario) : "");
     } else {
       setItemId(null);
       setNome("");
@@ -79,6 +83,7 @@ export default function EstoquePage() {
       setLote("");
       setDataFabricacao("");
       setDataValidade("");
+      setCusto("");
     }
     setIsItemModalOpen(true);
   };
@@ -102,6 +107,7 @@ export default function EstoquePage() {
       lote,
       dataFabricacao,
       dataValidade,
+      custoUnitario: custo.trim() === "" ? undefined : Math.max(0, parseFloat(custo.replace(",", ".")) || 0),
     };
 
     try {
@@ -202,6 +208,21 @@ export default function EstoquePage() {
   const zeradoCount = items.filter((i) => i.quantidade === 0).length;
   const vencidoCount = items.filter((i) => situacaoValidade(i.dataValidade).key === "vencido").length;
   const venceBreveCount = items.filter((i) => situacaoValidade(i.dataValidade).key === "vence-breve").length;
+
+  // Patrimônio: Σ quantidade × custo unitário (itens sem custo ficam de fora e são contados).
+  const brlEst = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const patrimonio = (() => {
+    let total = 0, semCusto = 0;
+    const cat: Record<string, number> = {};
+    items.forEach((i) => {
+      if (i.custoUnitario == null) { if (i.quantidade > 0) semCusto++; return; }
+      const v = i.quantidade * i.custoUnitario;
+      total += v;
+      const nome = i.categoria === "Dentística" || i.categoria === "odontologico" ? "Odontológico" : "Limpeza";
+      cat[nome] = (cat[nome] || 0) + v;
+    });
+    return { total, semCusto, porCategoria: Object.entries(cat).map(([nome, valor]) => ({ nome, valor })) };
+  })();
 
   // Filtragem
   const filteredItems = items.filter((i) => {
@@ -309,6 +330,29 @@ export default function EstoquePage() {
             </div>
           </div>
         </div>
+
+        {/* Patrimônio em estoque: quanto a clínica tem parado em produtos */}
+        {veCaixa !== false && (
+          <div className="card mb-6" style={{ padding: "14px 18px", display: "flex", gap: 28, flexWrap: "wrap", alignItems: "center" }}>
+            <div>
+              <div style={{ fontSize: 11, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: 2 }}>Patrimônio em estoque</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: "var(--primary)" }}>{brlEst(patrimonio.total)}</div>
+              <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>quantidade × custo unitário de cada item</div>
+            </div>
+            {patrimonio.porCategoria.map((c) => (
+              <div key={c.nome}>
+                <div style={{ fontSize: 11, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: 2 }}>{c.nome}</div>
+                <div style={{ fontSize: 17, fontWeight: 700 }}>{brlEst(c.valor)}</div>
+              </div>
+            ))}
+            {patrimonio.semCusto > 0 && (
+              <div style={{ fontSize: 12.5, color: "#b45309", background: "rgba(245,158,11,0.12)", borderRadius: 8, padding: "6px 10px" }}>
+                {patrimonio.semCusto === 1 ? "1 item está" : `${patrimonio.semCusto} itens estão`} sem custo informado — não entra(m) na conta.
+                Edite o item e preencha o &quot;Custo unitário&quot;.
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Filtros */}
         <div className="card mb-6">
@@ -547,6 +591,20 @@ export default function EstoquePage() {
                       placeholder="Dental Cremer"
                       value={fornecedor}
                       onChange={(e) => setFornecedor(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="form-row form-row-3">
+                  <div className="form-group">
+                    <label className="form-label">Custo unitário (R$)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="form-control"
+                      placeholder="0,00"
+                      value={custo}
+                      onChange={(e) => setCusto(e.target.value)}
                     />
                   </div>
                 </div>

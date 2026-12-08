@@ -9,7 +9,7 @@ const hoje = hojeISO; // a Vercel roda em UTC: sem fuso, à noite já era "amanh
 // E respeita permissões — ex.: secretária não enxerga financeiro).
 async function montarContexto(supabase: Awaited<ReturnType<typeof createClient>>): Promise<string> {
   const [pac, ag, fin, contas, parc, est, orc] = await Promise.all([
-    supabase.from("pacientes").select("status"),
+    supabase.from("pacientes").select("status").is("excluido_em", null),
     supabase.from("agendamentos").select("paciente, proc, data, hora, min, status"),
     supabase.from("transacoes_financeiras").select("tipo, valor, status, data"),
     supabase.from("contas_receber").select("status, valor_total"),

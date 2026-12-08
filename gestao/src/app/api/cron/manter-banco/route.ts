@@ -14,7 +14,17 @@ export async function GET(req: Request) {
   }
   if (!adminConfigurado()) return NextResponse.json({ error: "Sem chave do Supabase." }, { status: 503 });
 
-  const { error } = await createAdminClient().from("clinicas").select("id").limit(1);
+  const admin = createAdminClient();
+  const { error } = await admin.from("clinicas").select("id").limit(1);
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 502 });
-  return NextResponse.json({ ok: true, em: new Date().toISOString() });
+
+  // Lixeira de pacientes: apaga de vez quem está lá há mais de 30 dias e não tem
+  // cobrança (migration 0044). Falha aqui não derruba o "manter banco ativo".
+  const { data: apagados, error: eLixeira } = await admin.rpc("limpar_lixeira_pacientes", { p_dias: 30 });
+  return NextResponse.json({
+    ok: true,
+    em: new Date().toISOString(),
+    lixeiraApagados: eLixeira ? null : apagados,
+    ...(eLixeira ? { lixeiraErro: eLixeira.message } : {}),
+  });
 }
