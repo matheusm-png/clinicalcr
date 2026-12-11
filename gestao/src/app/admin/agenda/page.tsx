@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DB, nomeNormalizado } from "@/lib/db";
 import { Agendamento, Paciente, Profissional, Marcador, ProcedimentoCatalogo } from "@/lib/types";
 import Topbar from "@/components/Topbar";
@@ -28,6 +28,10 @@ const somaDias = (d: string, n: number) => {
   const [y, m, dd] = d.split("-").map(Number);
   return ymd(new Date(y, m - 1, dd + n));
 };
+// Nome que aparece na agenda: sempre o do cadastro quando há vínculo (P1);
+// o texto gravado só vale para paciente sem cadastro.
+const nomeDoPaciente = (a: Agendamento, pacientes: Paciente[]) =>
+  pacientes.find((p) => p.id === a.pacienteId)?.nome ?? a.paciente;
 // Faixa ocupada do agendamento, em minutos desde 00:00.
 const faixa = (a: Agendamento): [number, number] => {
   const ini = a.hora * 60 + a.min;
@@ -54,6 +58,9 @@ export default function AgendaPage() {
   // Form State
   const [modalId, setModalId] = useState<string>("");
   const [modalPaciente, setModalPaciente] = useState<string>("");
+  // Paciente escolhido (vínculo). Só muda quando a pessoa escolhe/troca o nome;
+  // nunca se refaz pelo texto ao salvar (P2).
+  const [modalPacienteId, setModalPacienteId] = useState<number | undefined>(undefined);
   const [modalTelefone, setModalTelefone] = useState<string>("");
   const [modalProcedimento, setModalProcedimento] = useState<string>("");
   const [modalProfissional, setModalProfissional] = useState<number | "">("");
@@ -74,21 +81,42 @@ export default function AgendaPage() {
   const [modalObs, setModalObs] = useState<string>("");
 
   useEffect(() => {
-    // Obter segunda-feira atual
-    setCurrentMonday(getMonday(new Date()));
-    loadData();
+    // Abre na semana de ?data=yyyy-mm-dd (vindo do prontuário, A4) ou na de hoje.
+    const q = new URLSearchParams(window.location.search).get("data");
+    const alvo = q && /^\d{4}-\d{2}-\d{2}$/.test(q) ? new Date(`${q}T12:00:00`) : new Date();
+    const alvoValido = isNaN(alvo.getTime()) ? new Date() : alvo;
+    setCurrentMonday(getMonday(alvoValido));
+    setMiniRef(new Date(alvoValido));
+    loadEstaticos();
   }, []);
 
+  // A grade só baixa a semana exibida ± 1 (escala): recarrega ao trocar de semana.
+  const cargaSeq = useRef(0);
+  const carregarAgenda = async () => {
+    const seq = ++cargaSeq.current;
+    try {
+      const ags = await DB.agendamentos.doPeriodo(somaDias(ymd(currentMonday), -7), somaDias(ymd(currentMonday), 13));
+      if (seq === cargaSeq.current) setAppointments(ags);
+    } catch {
+      if (seq === cargaSeq.current) showToast("Não foi possível carregar a agenda.", "error");
+    }
+  };
+  useEffect(() => {
+    carregarAgenda();
+  }, [currentMonday]);
+
   const loadData = async () => {
-    const [ags, pacs, profs, marcs, clinica, cat] = await Promise.all([
-      DB.agendamentos.list(),
+    await Promise.all([loadEstaticos(), carregarAgenda()]);
+  };
+
+  const loadEstaticos = async () => {
+    const [pacs, profs, marcs, clinica, cat] = await Promise.all([
       DB.pacientes.list(),
       DB.profissionais.list(true),
       DB.marcadores.list(),
       DB.clinica.get(),
       DB.catalogo.list(true),
     ]);
-    setAppointments(ags);
     setPatients(pacs);
     setProfissionais(profs);
     setMarcadores(marcs);
@@ -138,8 +166,9 @@ export default function AgendaPage() {
     profId: number | undefined,
     ignorar: Set<number>,
     soSublocacao = false,
+    lista: Agendamento[] = appointments,
   ) =>
-    appointments.filter((a) => {
+    lista.filter((a) => {
       if (a.cancelado || (a.id != null && ignorar.has(a.id)) || !datas.has(a.data)) return false;
       const [aIni, aFim] = faixa(a);
       if (!(aIni < fim && aFim > ini)) return false;
@@ -150,6 +179,21 @@ export default function AgendaPage() {
       return a.status === "bloqueado";
     });
 
+  // Consulta × consulta (A2): mesmo dia, horário sobreposto, e mesmo profissional
+  // ou mesma cadeira (marcador). Sublocação fica com `conflitos()`.
+  const consultasQueConflitam = (appt: Agendamento, lista: Agendamento[] = appointments) => {
+    const [ini, fim] = faixa(appt);
+    return lista.filter((a) => {
+      if (a.cancelado || a.status === "sublocacao" || a.data !== appt.data) return false;
+      if (appt.id != null && a.id === appt.id) return false;
+      const [aIni, aFim] = faixa(a);
+      if (!(aIni < fim && aFim > ini)) return false;
+      const mesmoProf = appt.profissionalId != null && a.profissionalId === appt.profissionalId;
+      const mesmaCadeira = appt.marcadorId != null && a.marcadorId === appt.marcadorId;
+      return mesmoProf || mesmaCadeira;
+    });
+  };
+
   const descreveConflito = (a: Agendamento) => {
     const [i, f] = faixa(a);
     const quem =
@@ -157,7 +201,7 @@ export default function AgendaPage() {
         ? `Sublocação ${nomeProf(a.profissionalId) ?? ""}`.trim()
         : a.status === "bloqueado"
         ? `Bloqueio${a.proc ? ` (${a.proc})` : ""}`
-        : `${a.paciente} — ${a.proc}`;
+        : `${nomeDoPaciente(a, patients)} — ${a.proc}`;
     const sala = marcadorDe(a.marcadorId)?.nome;
     return `${dataBR(a.data)} ${hhmm(i)}–${hhmm(f)} · ${quem}${sala ? ` · ${sala}` : ""}`;
   };
@@ -238,6 +282,7 @@ export default function AgendaPage() {
   const openNewModal = (dia?: number, hora?: number, min?: number, tipo: "consulta" | "bloqueio" | "sublocacao" = "consulta") => {
     setModalId("");
     setModalPaciente("");
+    setModalPacienteId(undefined);
     setModalTelefone("");
     setModalProcedimento("");
     setModalObs("");
@@ -274,7 +319,8 @@ export default function AgendaPage() {
 
   const openEditModal = (appt: Agendamento) => {
     setModalId(String(appt.id));
-    setModalPaciente(appt.paciente);
+    setModalPaciente(nomeDoPaciente(appt, patients));
+    setModalPacienteId(appt.pacienteId);
     setModalTelefone(appt.telefone || "");
     setModalProcedimento(appt.proc);
     setModalTipo(appt.status === "bloqueado" ? "bloqueio" : appt.status === "sublocacao" ? "sublocacao" : "consulta");
@@ -300,7 +346,12 @@ export default function AgendaPage() {
   // Cancela a reserva fixa deste dia em diante (os dias anteriores ficam no histórico).
   const handleCancelarSerie = async () => {
     if (!modalSerieId) return;
-    const futuras = appointments.filter((a) => a.serieId === modalSerieId && a.data >= modalData).length;
+    let futuras = 0;
+    try {
+      futuras = await DB.agendamentos.contarSerieAPartir(modalSerieId, modalData);
+    } catch {
+      return showToast("Não foi possível contar as reservas da série.", "error");
+    }
     if (!(await confirm(`Cancelar a reserva fixa a partir de ${dataBR(modalData)}? ${futuras > 1 ? `Saem ${futuras} reservas` : "Sai 1 reserva"} da agenda. As anteriores ficam.`, { danger: true, okLabel: "Cancelar série" }))) return;
     try {
       const n = await DB.agendamentos.removerSerieAPartir(modalSerieId, modalData);
@@ -360,7 +411,14 @@ export default function AgendaPage() {
 
     const salaId = modalMarcador === "" ? undefined : Number(modalMarcador);
     const profId = Number(modalProfissional);
-    const batem = conflitos(new Set(datas), ini, fim, salaId, profId, new Set(modalId ? [Number(modalId)] : []));
+    // Confere contra o período todo da reserva (pode passar de um ano), não só a semana carregada.
+    let doPeriodo: Agendamento[];
+    try {
+      doPeriodo = await DB.agendamentos.doPeriodo(datas[0], datas[datas.length - 1]);
+    } catch {
+      return showToast("Não foi possível conferir os horários. Tente de novo.", "error");
+    }
+    const batem = conflitos(new Set(datas), ini, fim, salaId, profId, new Set(modalId ? [Number(modalId)] : []), false, doPeriodo);
     if (batem.length > 0) {
       const lista = batem.slice(0, 6).map(descreveConflito).join("\n");
       const mais = batem.length > 6 ? `\n…e mais ${batem.length - 6}.` : "";
@@ -414,11 +472,13 @@ export default function AgendaPage() {
 
     const [h, m] = modalHorario.split(":").map(Number);
 
-    // Buscar ID do paciente se já existir cadastrado. Compara sem acento e sem
-    // espaço duplo — igualdade exata perdia o vínculo por qualquer diferença de
-    // digitação, e a consulta sumia do histórico do paciente.
-    const alvo = nomeNormalizado(modalPaciente);
-    const patientObj = patients.find((p) => nomeNormalizado(p.nome) === alvo);
+    // Vínculo vem da escolha na tela (modalPacienteId), nunca de casar nome aqui:
+    // renomear o paciente ou ter homônimo não pode desligar/trocar a consulta (P2).
+    const homonimos = patients.filter((p) => nomeNormalizado(p.nome) === nomeNormalizado(modalPaciente));
+    if (!ehBloqueio && homonimos.length > 1 && modalPacienteId == null) {
+      return showToast("Há mais de um paciente com esse nome. Escolha qual na lista.", "error");
+    }
+    const patientObj = ehBloqueio ? undefined : patients.find((p) => p.id === modalPacienteId);
 
     const appt: Agendamento = {
       ...(modalId ? { id: Number(modalId) } : {}),
@@ -437,13 +497,24 @@ export default function AgendaPage() {
       obs: modalObs,
     };
 
-    // Consulta numa sala que está sublocada nesse horário: avisa antes de salvar.
-    if (!ehBloqueio && appt.marcadorId != null) {
+    // Avisos de conflito (A2): sala sublocada, e outra consulta do mesmo
+    // profissional ou da mesma cadeira/marcador no mesmo horário.
+    if (!ehBloqueio) {
       const [ini, fim] = faixa(appt);
-      const batem = conflitos(new Set([appt.data]), ini, fim, appt.marcadorId, undefined, new Set(appt.id ? [appt.id] : []), true);
-      if (batem.length > 0) {
-        if (!(await confirm(`Essa sala está sublocada nesse horário:\n${batem.map(descreveConflito).join("\n")}\n\nSalvar mesmo assim?`, { okLabel: "Salvar assim" }))) return;
+      const avisos: string[] = [];
+      let doDia: Agendamento[];
+      try {
+        doDia = await DB.agendamentos.doPeriodo(appt.data, appt.data);
+      } catch {
+        return showToast("Não foi possível conferir os horários. Tente de novo.", "error");
       }
+      if (appt.marcadorId != null) {
+        const sub = conflitos(new Set([appt.data]), ini, fim, appt.marcadorId, undefined, new Set(appt.id ? [appt.id] : []), true, doDia);
+        if (sub.length > 0) avisos.push(`Essa sala está sublocada nesse horário:\n${sub.map(descreveConflito).join("\n")}`);
+      }
+      const outras = consultasQueConflitam(appt, doDia);
+      if (outras.length > 0) avisos.push(`Já há outro atendimento nesse horário (mesmo profissional ou cadeira):\n${outras.map(descreveConflito).join("\n")}`);
+      if (avisos.length > 0 && !(await confirm(`${avisos.join("\n\n")}\n\nSalvar mesmo assim?`, { okLabel: "Salvar assim" }))) return;
     }
 
     try {
@@ -461,70 +532,82 @@ export default function AgendaPage() {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  // Célula de meia hora da grade. Mostra o que começa nela; se nada começa,
-  // mas uma sala sublocada cobre esse horário, mostra a continuação da reserva.
-  const renderCelula = (d: Date, di: number, h: number, meia: 0 | 30) => {
-    const dKey = ymd(d);
-    const appt = visiveis.find((a) => a.data === dKey && a.hora === h && (meia === 0 ? a.min < 30 : a.min >= 30));
-    if (!appt) {
-      const slot = h * 60 + meia;
-      const cobre = visiveis.find((a) => {
-        if (a.status !== "sublocacao" || a.data !== dKey) return false;
-        const [i, f] = faixa(a);
-        return i < slot && f > slot;
-      });
-      if (cobre) {
-        return (
-          <td key={di} style={{ padding: "0 3px" }} className="clickable" onClick={() => openEditModal(cobre)}>
-            <div
-              className="appt-block sublocacao cont"
-              title={`Sala sublocada — ${nomeProf(cobre.profissionalId) ?? ""}`}
-              style={{ "--sub": corProf(cobre.profissionalId) ?? "#0f766e" } as React.CSSProperties}
-            />
-          </td>
-        );
-      }
-      return <td key={di} className="clickable" onClick={() => openNewModal(di, h, meia)}></td>;
-    }
+  // Bloco de uma consulta/bloqueio/sublocação na grade. O nome vem do cadastro (P1).
+  const blocoAgendamento = (appt: Agendamento) => {
     if (appt.status === "sublocacao") {
       const [i, f] = faixa(appt);
       const sala = marcadorDe(appt.marcadorId)?.nome;
       return (
-        <td key={di} style={{ padding: "3px 3px 0" }} className="clickable" onClick={() => openEditModal(appt)}>
-          <div
-            className="appt-block sublocacao"
-            title={`Sala sublocada — ${nomeProf(appt.profissionalId) ?? ""} · ${appt.proc} · ${hhmm(i)}–${hhmm(f)}${sala ? " · " + sala : ""}`}
-            style={{ "--sub": corProf(appt.profissionalId) ?? "#0f766e", borderRadius: "6px 6px 0 0" } as React.CSSProperties}
-          >
-            <span style={{ fontSize: 10, fontWeight: 700 }}>
-              {appt.serieId ? "↻ " : ""}{nomeProf(appt.profissionalId) ?? "Sublocação"}
-            </span>
-            <span style={{ fontSize: 9, opacity: 0.85 }}>
-              {sala ? `${sala} · ` : ""}{hhmm(i)}–{hhmm(f)}
-            </span>
-          </div>
-        </td>
+        <div
+          className="appt-block sublocacao"
+          title={`Sala sublocada — ${nomeProf(appt.profissionalId) ?? ""} · ${appt.proc} · ${hhmm(i)}–${hhmm(f)}${sala ? " · " + sala : ""}`}
+          style={{ "--sub": corProf(appt.profissionalId) ?? "#0f766e", borderRadius: "6px 6px 0 0" } as React.CSSProperties}
+        >
+          <span style={{ fontSize: 10, fontWeight: 700 }}>
+            {appt.serieId ? "↻ " : ""}{nomeProf(appt.profissionalId) ?? "Sublocação"}
+          </span>
+          <span style={{ fontSize: 9, opacity: 0.85 }}>
+            {sala ? `${sala} · ` : ""}{hhmm(i)}–{hhmm(f)}
+          </span>
+        </div>
       );
     }
+    const nome = nomeDoPaciente(appt, patients);
     return (
-      <td key={di} style={{ padding: 3 }} className="clickable" onClick={() => openEditModal(appt)}>
-        <div
-          className={`appt-block ${appt.status}`}
-          title={`${appt.paciente} — ${appt.proc}${nomeProf(appt.profissionalId) ? " · " + nomeProf(appt.profissionalId) : ""}${appt.presenca === "compareceu" ? " (compareceu)" : appt.presenca === "faltou" ? " (faltou)" : ""}`}
-          style={{
-            ...(appt.status !== "bloqueado" && corProf(appt.profissionalId) ? { borderLeft: `4px solid ${corProf(appt.profissionalId)}` } : {}),
-            ...(appt.presenca === "faltou" ? { opacity: 0.5 } : {}),
-          }}
-        >
-          <span style={{ fontSize: 10, fontWeight: 700, display: "flex", alignItems: "center", gap: 3 }}>
-            {appt.presenca === "compareceu" && <span aria-hidden>✓</span>}
-            {appt.presenca === "faltou" && <span aria-hidden>✕</span>}
-            {marcadorDe(appt.marcadorId) && (
-              <span aria-hidden title={marcadorDe(appt.marcadorId)!.nome} style={{ width: 7, height: 7, borderRadius: "50%", background: marcadorDe(appt.marcadorId)!.cor, flexShrink: 0 }} />
-            )}
-            {appt.proc}
-          </span>
-          <span style={{ fontSize: 9, opacity: 0.85 }}>{appt.paciente}</span>
+      <div
+        className={`appt-block ${appt.status}`}
+        title={`${nome} — ${appt.proc}${nomeProf(appt.profissionalId) ? " · " + nomeProf(appt.profissionalId) : ""}${appt.presenca === "compareceu" ? " (compareceu)" : appt.presenca === "faltou" ? " (faltou)" : ""}`}
+        style={{
+          ...(appt.status !== "bloqueado" && corProf(appt.profissionalId) ? { borderLeft: `4px solid ${corProf(appt.profissionalId)}` } : {}),
+          ...(appt.presenca === "faltou" ? { opacity: 0.5 } : {}),
+        }}
+      >
+        <span style={{ fontSize: 10, fontWeight: 700, display: "flex", alignItems: "center", gap: 3 }}>
+          {appt.presenca === "compareceu" && <span aria-hidden>✓</span>}
+          {appt.presenca === "faltou" && <span aria-hidden>✕</span>}
+          {marcadorDe(appt.marcadorId) && (
+            <span aria-hidden title={marcadorDe(appt.marcadorId)!.nome} style={{ width: 7, height: 7, borderRadius: "50%", background: marcadorDe(appt.marcadorId)!.cor, flexShrink: 0 }} />
+          )}
+          {appt.proc}
+        </span>
+        <span style={{ fontSize: 9, opacity: 0.85 }}>{nome}</span>
+      </div>
+    );
+  };
+
+  // Célula de meia hora da grade. Mostra TODOS os que começam nela (A1, lado a
+  // lado). Se algo começou antes e ainda ocupa este meio-horário, mostra a
+  // continuação (A3): a consulta longa ocupa o bloco inteiro.
+  const renderCelula = (d: Date, di: number, h: number, meia: 0 | 30) => {
+    const dKey = ymd(d);
+    const slot = h * 60 + meia;
+    const comecam = visiveis.filter((a) => a.data === dKey && a.hora === h && (meia === 0 ? a.min < 30 : a.min >= 30));
+    // Quem começou antes e ainda ocupa este meio-horário (A3): continuação do bloco.
+    const cobrem = visiveis.filter((a) => {
+      if (a.data !== dKey || comecam.includes(a)) return false;
+      const [i, f] = faixa(a);
+      return i < slot && f > slot;
+    });
+    if (comecam.length === 0 && cobrem.length === 0) {
+      return <td key={di} className="clickable" onClick={() => openNewModal(di, h, meia)}></td>;
+    }
+    return (
+      <td key={di} style={{ padding: comecam.length === 0 ? "0 3px" : 3, verticalAlign: "top" }}>
+        <div style={{ display: "flex", gap: 3 }}>
+          {cobrem.map((a) => (
+            <div key={`c${a.id}`} className="clickable" style={{ flex: 1, minWidth: 0 }} onClick={() => openEditModal(a)}>
+              <div
+                className={`appt-block ${a.status} cont`}
+                title={`${a.status === "sublocacao" ? "Sala sublocada" : nomeDoPaciente(a, patients)} — continua`}
+                style={a.status === "sublocacao" ? ({ "--sub": corProf(a.profissionalId) ?? "#0f766e" } as React.CSSProperties) : undefined}
+              />
+            </div>
+          ))}
+          {comecam.map((a) => (
+            <div key={a.id} className="clickable" style={{ flex: 1, minWidth: 0 }} onClick={() => openEditModal(a)}>
+              {blocoAgendamento(a)}
+            </div>
+          ))}
         </div>
       </td>
     );
@@ -920,9 +1003,12 @@ export default function AgendaPage() {
                       onChange={(e) => {
                         const nome = e.target.value;
                         setModalPaciente(nome);
+                        // Vínculo só muda quando o nome bate com cadastro (único).
+                        // Homônimos: a pessoa escolhe na lista logo abaixo.
+                        const homonimos = patients.filter((p) => nomeNormalizado(p.nome) === nomeNormalizado(nome));
+                        setModalPacienteId(homonimos.length === 1 ? homonimos[0].id : undefined);
                         // Paciente cadastrado: puxa o telefone da ficha se o campo estiver vazio.
-                        const cad = patients.find((p) => nomeNormalizado(p.nome) === nomeNormalizado(nome));
-                        if (cad?.tel && !modalTelefone.trim()) setModalTelefone(cad.tel);
+                        if (homonimos.length === 1 && homonimos[0].tel && !modalTelefone.trim()) setModalTelefone(homonimos[0].tel);
                       }}
                       autoComplete="off"
                     />
@@ -931,12 +1017,34 @@ export default function AgendaPage() {
                         <option key={p.id} value={p.nome} />
                       ))}
                     </datalist>
-                    {modalPaciente.trim() !== "" &&
-                      !patients.some((p) => nomeNormalizado(p.nome) === nomeNormalizado(modalPaciente)) && (
-                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                          Paciente novo — ainda sem cadastro. Ao cadastrar com o mesmo nome, a consulta é ligada à ficha.
-                        </div>
-                      )}
+                    {(() => {
+                      const homonimos = patients.filter((p) => nomeNormalizado(p.nome) === nomeNormalizado(modalPaciente));
+                      if (homonimos.length > 1) {
+                        return (
+                          <select
+                            className="form-control"
+                            style={{ marginTop: 6 }}
+                            value={modalPacienteId ?? ""}
+                            onChange={(e) => setModalPacienteId(e.target.value === "" ? undefined : Number(e.target.value))}
+                          >
+                            <option value="">Há {homonimos.length} pacientes com esse nome — escolha qual…</option>
+                            {homonimos.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.nome}{p.nascimento ? ` · ${dataBR(p.nascimento)}` : ""}{p.tel ? ` · ${p.tel}` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      }
+                      if (modalPaciente.trim() !== "" && homonimos.length === 0) {
+                        return (
+                          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
+                            Paciente novo — ainda sem cadastro. Ao cadastrar com o mesmo nome, a consulta é ligada à ficha.
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
                 )}
                 {modalTipo === "consulta" && (

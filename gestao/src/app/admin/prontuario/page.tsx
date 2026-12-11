@@ -181,7 +181,9 @@ function ProntuarioContent() {
       setProcedimentos(procs);
       setAnamneses(anms);
       setModelosAnamnese(mods.filter((m) => m.ativo !== false));
-      setOrcamentosPac(orcs);
+      // A lista não traz os itens: busca um a um (poucos por paciente) para a coluna "Itens".
+      const orcsComItens = await Promise.all(orcs.map(async (o) => (o.id != null ? (await DB.orcamentos.get(o.id)) ?? o : o)));
+      setOrcamentosPac(orcsComItens);
       setContasPac(contas);
       // Casa por id e, como rede de segurança, por nome: agendamento criado
       // antes do cadastro existir nasce sem paciente_id e sumia do histórico.
@@ -792,7 +794,7 @@ function ProntuarioContent() {
             <div className="tab-panel active">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <span style={{ fontSize: 14, fontWeight: 600 }}>Contas e parcelas</span>
-                <Link href={`/admin/receber?id=${paciente.id}`} className="btn btn-primary btn-sm">Ver em A Receber</Link>
+                <Link href={`/admin/receber?paciente=${paciente.id}`} className="btn btn-primary btn-sm">Ver em A Receber</Link>
               </div>
               {contasPac.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "40px 20px", color: "var(--text-muted)" }}>
@@ -864,7 +866,13 @@ function ProntuarioContent() {
                             : { cls: "badge-info", txt: "Agendada" };
                           return (
                             <tr key={a.id}>
-                              <td>{a.data ? new Date(a.data + "T00:00:00").toLocaleDateString("pt-BR") : "—"}</td>
+                              <td>
+                                {a.data ? (
+                                  <Link href={`/admin/agenda?data=${a.data}`} title="Abrir na agenda">
+                                    {new Date(a.data + "T00:00:00").toLocaleDateString("pt-BR")}
+                                  </Link>
+                                ) : "—"}
+                              </td>
                               <td>{String(a.hora).padStart(2, "0")}:{String(a.min).padStart(2, "0")}</td>
                               <td>{a.proc || "—"}</td>
                               <td><span className={`badge ${presencaBadge.cls}`}>{presencaBadge.txt}</span></td>

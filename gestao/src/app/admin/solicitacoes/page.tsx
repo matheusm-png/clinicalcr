@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { DB } from "@/lib/db";
-import { SolicitacaoAgendamento, Profissional } from "@/lib/types";
+import { DB, nomeNormalizado } from "@/lib/db";
+import { SolicitacaoAgendamento, Profissional, Paciente } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
@@ -22,6 +22,11 @@ export default function SolicitacoesPage() {
 
   // Modal aceitar
   const [aceitando, setAceitando] = useState<SolicitacaoAgendamento | null>(null);
+  // Pacientes cadastrados que podem ser quem pediu (telefone ou nome iguais).
+  const [pacientes, setPacientes] = useState<Paciente[]>([]);
+  const [candidatos, setCandidatos] = useState<Paciente[]>([]);
+  // "" = ainda não escolheu; "nenhum" = sem cadastro; senão o id do paciente.
+  const [aPac, setAPac] = useState("");
   const [aData, setAData] = useState("");
   const [aHora, setAHora] = useState("09:00");
   const [aDur, setADur] = useState(30);
@@ -32,7 +37,8 @@ export default function SolicitacoesPage() {
   useEffect(() => { load(); }, []);
 
   const load = async () => {
-    const [sols, profs] = await Promise.all([DB.solicitacoes.list(), DB.profissionais.list(true)]);
+    const [sols, profs, pacs] = await Promise.all([DB.solicitacoes.list(), DB.profissionais.list(true), DB.pacientes.list()]);
+    setPacientes(pacs);
     setSolicitacoes(sols);
     setProfissionais(profs.filter((p) => p.tipo !== "sublocatario"));
   };
@@ -46,18 +52,28 @@ export default function SolicitacoesPage() {
     setADur(30);
     setAProc(s.procedimento || "Consulta");
     setAProf(profissionais.length === 1 ? String(profissionais[0].id) : "");
+    const dig = (t?: string) => (t ?? "").replace(/\D/g, "");
+    const tel = dig(s.telefone);
+    const nome = nomeNormalizado(s.nome);
+    const achados = pacientes.filter(
+      (p) => (tel.length >= 8 && dig(p.tel).endsWith(tel.slice(-8))) || (!!nome && nomeNormalizado(p.nome) === nome),
+    );
+    setCandidatos(achados);
+    setAPac(achados.length === 1 ? String(achados[0].id) : achados.length === 0 ? "nenhum" : "");
     setAceitando(s);
   };
 
   const confirmarAceitar = async () => {
     if (!aceitando) return;
     if (!aData) return showToast("Informe a data da consulta.", "error");
+    if (candidatos.length > 1 && aPac === "") return showToast("Há mais de um paciente parecido. Escolha quem é.", "error");
     const [h, m] = aHora.split(":").map(Number);
     setSalvando(true);
     try {
       await DB.solicitacoes.aceitar(aceitando, {
         data: aData, hora: h || 0, min: m || 0, dur: aDur,
         proc: aProc, profissionalId: aProf ? Number(aProf) : undefined,
+        pacienteId: aPac && aPac !== "nenhum" ? Number(aPac) : undefined,
       });
       setAceitando(null);
       await load();
@@ -154,6 +170,18 @@ export default function SolicitacoesPage() {
                 <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 14 }}>
                   Preferência do paciente: {fmtData(aceitando.dataPreferida)}{aceitando.horaPreferida != null ? ` às ${fmtHora(aceitando.horaPreferida, aceitando.minPreferida)}` : ` (${PERIODO_LABEL[aceitando.periodo]})`}. A consulta entra na agenda como <strong>pendente</strong>.
                 </p>
+                {candidatos.length > 0 && (
+                  <div className="form-group">
+                    <label className="form-label">Paciente cadastrado</label>
+                    <select className="form-control" value={aPac} onChange={(e) => setAPac(e.target.value)}>
+                      {candidatos.length > 1 && <option value="">Escolha quem é…</option>}
+                      {candidatos.map((p) => (
+                        <option key={p.id} value={p.id}>{p.nome}{p.tel ? ` · ${p.tel}` : ""}</option>
+                      ))}
+                      <option value="nenhum">Nenhum deles (sem cadastro)</option>
+                    </select>
+                  </div>
+                )}
                 <div className="form-row form-row-2">
                   <div className="form-group">
                     <label className="form-label">Data *</label>

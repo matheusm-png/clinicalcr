@@ -60,6 +60,13 @@ export default function ReceberPage() {
   const [descEdit, setDescEdit] = useState("");
   const [baixando, setBaixando] = useState(false);
 
+  // ?paciente=ID (vindo do prontuário) mostra só as cobranças desse paciente.
+  const [filtroPac, setFiltroPac] = useState<number | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("paciente");
+    if (q && Number(q)) setFiltroPac(Number(q));
+  }, []);
+
   useEffect(() => { load(); }, []);
 
   const load = async () => {
@@ -69,6 +76,7 @@ export default function ReceberPage() {
   };
 
   const nomePaciente = (id: number) => pacientes.find((p) => p.id === id)?.nome ?? "—";
+  const contasVisiveis = filtroPac != null ? contas.filter((c) => c.pacienteId === filtroPac) : contas;
 
   // Regra única (lib/dinheiro.ts): paga conta sempre; em aberto só de cobrança não cancelada.
   const todasParcelas = useMemo(() => parcelasValidas(contas), [contas]);
@@ -347,10 +355,16 @@ export default function ReceberPage() {
         <div className="card">
           <div className="card-header">
             <span className="card-title">Cobranças</span>
-            <span className="text-muted">{contas.length} no total</span>
+            <span className="text-muted">{contasVisiveis.length} {filtroPac != null ? `de ${contas.length}` : "no total"}</span>
           </div>
+          {filtroPac != null && (
+            <div style={{ fontSize: 13, padding: "8px 14px", display: "flex", gap: 10, alignItems: "center" }}>
+              Mostrando só as cobranças de <strong>{nomePaciente(filtroPac)}</strong>.
+              <button className="btn btn-outline btn-sm" onClick={() => setFiltroPac(null)}>Ver todas</button>
+            </div>
+          )}
 
-          {contas.length === 0 ? (
+          {contasVisiveis.length === 0 ? (
             <EmptyState
               title="Nenhuma cobrança ainda"
               hint="Crie uma cobrança ou gere a partir de um orçamento aprovado."
@@ -373,7 +387,7 @@ export default function ReceberPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {contas.map((c) => {
+                  {contasVisiveis.map((c) => {
                     const r = resumoConta(c);
                     return (
                       <tr key={c.id}>

@@ -2,7 +2,7 @@
 
 # 🚦 COMECE AQUI — estado do projeto e plano de sprints (atualizado 07/12/2026)
 
-App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. Lara/"Mila" (irmã do Matheus, dona da clínica). O Matheus (dono do pedido) está **lançando as fichas antigas uma a uma** e os dois discutiam números que não batiam; por isso houve uma **auditoria completa** (04/12/2026) e um plano de sprints aprovado. **Sprints 0–4 estão feitas e publicadas. A próxima é a Sprint 5.**
+App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. Lara/"Mila" (irmã do Matheus, dona da clínica). O Matheus (dono do pedido) está **lançando as fichas antigas uma a uma** e os dois discutiam números que não batiam; por isso houve uma **auditoria completa** (04/12/2026) e um plano de sprints aprovado. **Sprints 0–5 estão feitas e publicadas (a 5 foi publicada em 11/12/2026 SEM teste nas telas — só as RPCs foram testadas no banco). A próxima é a Sprint 6.**
 
 > Relatório completo (problemas, evidências, dados reais): `../DOCS/AUDITORIA-SISTEMA-2026-12-04.md` (seção 7 = sprints). Perguntas pendentes da Mila: `../DOCS/SPRINT0-CONFERENCIA-MILA.md`. **`DOCS/` não vai pro git** (só existe nesta máquina); por isso o essencial está repetido aqui.
 
@@ -15,8 +15,8 @@ App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. L
 | 2 | Dinheiro confiável + sem limite de 1.000 + conciliação | ✅ publicada (falta só taxas/comissão, ver "Pendências") | `ead82dd` |
 | 3 | Poder corrigir tudo (editar/desfazer) | ✅ publicada | `b55b99b` |
 | 4 | Pedidos rápidos (alerta de saúde, lixeira, resumo do dia, patrimônio) | ✅ publicada | `cf1d567` |
-| **5** | **Agenda e Orçamento prontos para uso** | ⏳ **PRÓXIMA** | — |
-| 6 | Sublocação completa (check-in/out, cobrança, QR) | ⏳ depois da 5 | — |
+| 5 | Agenda e Orçamento prontos para uso | ✅ publicada (sem teste nas telas; migration 0047 aplicada) | ver `git log` |
+| **6** | **Sublocação completa (check-in/out, cobrança, QR)** | ⏳ **PRÓXIMA** (migration 0048) | — |
 | 7 | Antes/depois e receituário próprio | ⏳ depende de material da Mila/cunhado | — |
 | 8 | Robustez e acabamentos | ⏳ (pode andar em paralelo às outras) | — |
 
@@ -33,7 +33,7 @@ App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. L
 - **Secretária NÃO vê o caixa** (decisão do Matheus): menu e páginas Financeiro/Relatórios/Conciliação/Comissões escondidos (`components/SemAcessoCaixa.tsx`, `useVeCaixa`). A Receber continua liberado pra ela.
 - Migrations aplicadas no banco: até **0046**. (0040 mesclar, 0041 cobrança↔procedimento, 0042 conciliação, 0043 edição com histórico/estoque, 0044 lixeira, 0045 preferências + proteção do perfil, 0046 custo do estoque.)
 
-## 🎯 SPRINT 5 — Agenda e Orçamento (PRÓXIMA)
+## ✅ SPRINT 5 — Agenda e Orçamento (publicada 11/12/2026; roteiro de teste nas telas ainda pendente)
 
 **Objetivo / pronto quando:** a clínica usar agenda e orçamento por uma semana sem nenhum nome ou valor errado. **Contexto:** agenda e orçamentos estão **vazios no banco** (0 registros) — nada quebrou ainda; corrigir **antes** de começarem a usar. Migration provável: **0047**.
 
@@ -55,7 +55,9 @@ App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. L
 5. **`DB.orcamentos.aprovar`** marca "aprovado" **antes** de inserir os procedimentos e **não checa o erro** do insert → pode ficar aprovado sem procedimentos. Fazer por RPC (`aprovar_orcamento(id, profissional_id)`: valida status, insere procedimentos, marca aprovado — tudo ou nada). `procedimentosDoOrcamento` já aplica o **desconto %** e grava `orcamento_id`. O aceite pelo link (`api/p/[token]/route.ts`) reaproveita a mesma função.
 6. Aba "Orçamentos" do prontuário: coluna **Itens** sempre "—" (a lista não carrega itens); "Ver em A Receber" leva `?id=` que A Receber ignora (filtrar por paciente).
 
-### Como testar a Sprint 5
+**Decisões da Sprint 5:** nova versão de orçamento aprovado marca a antiga como `recusado` (sem status novo) e a aprovação da nova relança procedimentos (apagar repetidos no prontuário). Aceite pelo link (`api/p/[token]`) segue sem RPC (rollback manual). Agenda carrega semana ±1 (`DB.agendamentos.doPeriodo`).
+
+### Como testar a Sprint 5 (PENDENTE — nunca rodado nas telas)
 Crie dados **"ZZ"** (paciente "ZZ Teste"): renomear o paciente e reabrir a consulta (nome muda, vínculo permanece); duas consultas no mesmo horário (ambas visíveis; aviso de conflito); aprovar → tentar editar → nova versão (procedimentos não duplicam); gerar cobrança 2× (2ª recusada); recusar; salvar orçamento com falha simulada (itens preservados). **Apague tudo no final.**
 
 ## 🗺️ SPRINT 6 — Sublocação completa

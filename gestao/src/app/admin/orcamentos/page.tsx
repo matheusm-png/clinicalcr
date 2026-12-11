@@ -77,19 +77,25 @@ export default function OrcamentosPage() {
   const [cobranca, setCobranca] = useState<Orcamento | null>(null);
   const [cobParcelas, setCobParcelas] = useState("1");
   const [cobVenc, setCobVenc] = useState(hojeISO());
+  // Orçamentos que já têm cobrança ativa (E2: "Gerar cobrança" só uma vez).
+  const [comCobranca, setComCobranca] = useState<Set<number>>(new Set());
+  // Editar um orçamento aprovado/aceito cria uma NOVA versão (E1): aqui guarda a origem.
+  const [novaVersaoDe, setNovaVersaoDe] = useState<number | null>(null);
 
   useEffect(() => {
     load();
   }, []);
 
   const load = async () => {
-    const [orcs, pacs, cat, profs] = await Promise.all([
+    const [orcs, pacs, cat, profs, contas] = await Promise.all([
       DB.orcamentos.list(),
       DB.pacientes.list(),
       DB.catalogo.list(true),
       DB.profissionais.list(true),
+      DB.contas.list(),
     ]);
     setOrcamentos(orcs);
+    setComCobranca(new Set(contas.filter((c) => c.orcamentoId != null && c.status !== "cancelada").map((c) => c.orcamentoId as number)));
     setPacientes(pacs);
     setCatalogo(cat);
     setProfissionais(profs.filter((p) => p.tipo !== "sublocatario"));
@@ -135,6 +141,7 @@ export default function OrcamentosPage() {
 
   const abrirNovo = (pacientePre = "") => {
     setEditId(null);
+    setNovaVersaoDe(null);
     setPacienteId(pacientePre);
     setDentesSel(new Set());
     setItens([]);
@@ -147,7 +154,11 @@ export default function OrcamentosPage() {
     if (id == null) return;
     const orc = await DB.orcamentos.get(id);
     if (!orc) return;
-    setEditId(orc.id ?? null);
+    // Aprovado ou já aceito pelo paciente: não se edita o que foi aprovado.
+    // Salvar cria uma nova versão em rascunho (E1).
+    const travado = orc.status === "aprovado" || !!orc.aceiteEm;
+    setEditId(travado ? null : (orc.id ?? null));
+    setNovaVersaoDe(travado ? (orc.id ?? null) : null);
     setPacienteId(String(orc.pacienteId));
     setDentesSel(new Set());
     setItens(orc.itens ?? []);
@@ -207,9 +218,19 @@ export default function OrcamentosPage() {
         itens,
       };
       await DB.orcamentos.salvar(payload);
+      let avisoAntiga = false;
+      if (novaVersaoDe) {
+        try { await DB.orcamentos.marcarSubstituido(novaVersaoDe); } catch { avisoAntiga = true; }
+      }
       setIsOpen(false);
       await load();
-      showToast(editId ? "Orçamento atualizado." : "Orçamento criado.", "success");
+      showToast(
+        avisoAntiga
+          ? "Nova versão criada, mas a antiga não pôde ser marcada como substituída."
+          : editId ? "Orçamento atualizado." : novaVersaoDe ? "Nova versão criada em rascunho. A anterior ficou como recusada." : "Orçamento criado.",
+        avisoAntiga ? "error" : "success",
+      );
+      setNovaVersaoDe(null);
     } catch {
       showToast("Não foi possível salvar o orçamento.", "error");
     } finally {
@@ -255,9 +276,26 @@ export default function OrcamentosPage() {
     try {
       await DB.contas.gerarDoOrcamento(cobranca.id, n, cobVenc);
       setCobranca(null);
+      await load();
       showToast(`Cobrança gerada em ${n}x. Veja em "A Receber".`, "success");
+    } catch (e) {
+      // 23505 = índice único (0047): esse orçamento já tem cobrança ativa.
+      const jaTem = (e as { code?: string })?.code === "23505";
+      setCobranca(null);
+      if (jaTem) await load();
+      showToast(jaTem ? "Este orçamento já tem cobrança gerada." : "Não foi possível gerar a cobrança.", "error");
+    }
+  };
+
+  const recusar = async (orc: Orcamento) => {
+    if (orc.id == null) return;
+    if (!(await confirm("Marcar este orçamento como recusado pelo paciente?", { okLabel: "Recusar" }))) return;
+    try {
+      await DB.orcamentos.setStatus(orc.id, "recusado");
+      await load();
+      showToast("Orçamento marcado como recusado.", "success");
     } catch {
-      showToast("Não foi possível gerar a cobrança.", "error");
+      showToast("Não foi possível marcar como recusado.", "error");
     }
   };
 
@@ -349,10 +387,16 @@ export default function OrcamentosPage() {
                           {o.status !== "aprovado" && (
                             <button className="btn btn-primary btn-sm" onClick={() => abrirAprovar(o)}>Aprovar</button>
                           )}
-                          {o.status === "aprovado" && (
+                          {o.status === "aprovado" && !comCobranca.has(o.id!) && (
                             <button className="btn btn-outline btn-sm" onClick={() => { setCobranca(o); setCobParcelas("1"); setCobVenc(hojeISO()); }}>
                               Gerar cobrança
                             </button>
+                          )}
+                          {o.status === "aprovado" && comCobranca.has(o.id!) && (
+                            <a className="btn btn-outline btn-sm" href="/admin/receber" title="Cobrança já gerada para este orçamento">Cobrança gerada ✓</a>
+                          )}
+                          {(o.status === "rascunho" || o.status === "enviado") && (
+                            <button className="btn btn-outline btn-sm" onClick={() => recusar(o)}>Recusar</button>
                           )}
                           {(o.status === "rascunho" || o.status === "enviado") && (
                             <button className="btn btn-outline btn-sm" onClick={() => setEnviandoLink(o)} title="Link para o paciente aceitar e assinar no celular">
@@ -390,10 +434,15 @@ export default function OrcamentosPage() {
           <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setIsOpen(false)}>
             <div className="modal modal-lg">
               <div className="modal-header">
-                <span className="modal-title">{editId ? "Editar Orçamento" : "Novo Orçamento"}</span>
+                <span className="modal-title">{editId ? "Editar Orçamento" : novaVersaoDe ? "Nova versão do orçamento" : "Novo Orçamento"}</span>
                 <button className="modal-close" onClick={() => setIsOpen(false)}>×</button>
               </div>
               <div className="modal-body">
+                {novaVersaoDe && (
+                  <div style={{ fontSize: 13, background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", marginBottom: 12 }}>
+                    Este orçamento já foi aprovado{orcamentos.find((o) => o.id === novaVersaoDe)?.aceiteEm ? " e aceito pelo paciente" : ""}. Salvar cria uma <strong>nova versão em rascunho</strong> e marca a anterior como recusada. Os procedimentos já lançados não mudam: ao aprovar a nova versão eles são lançados de novo, então apague os repetidos no prontuário.
+                  </div>
+                )}
                 <div className="form-group">
                   <label className="form-label">Paciente *</label>
                   <select className="form-control" value={pacienteId} onChange={(e) => { setPacienteId(e.target.value); setDentesSel(new Set()); }}>
