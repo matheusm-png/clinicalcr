@@ -434,14 +434,6 @@ const fromOrcamento = (r: any): Orcamento => ({
   aceiteAssinatura: r.aceite_assinatura ?? undefined,
   criadoEm: r.created_at,
 });
-const toOrcamento = (o: Orcamento) => ({
-  paciente_id: o.pacienteId,
-  status: o.status,
-  desconto: o.desconto,
-  total: o.total,
-  observacoes: orNull(o.observacoes),
-});
-
 const fromOrcItem = (r: any): OrcamentoItem => ({
   id: r.id,
   orcamentoId: r.orcamento_id,
@@ -451,15 +443,6 @@ const fromOrcItem = (r: any): OrcamentoItem => ({
   quantidade: r.quantidade,
   valorUnitario: Number(r.valor_unitario),
 });
-const toOrcItem = (orcamentoId: number, it: OrcamentoItem) => ({
-  orcamento_id: orcamentoId,
-  catalogo_id: it.catalogoId ?? null,
-  descricao: it.descricao,
-  dente: orNull(it.dente),
-  quantidade: it.quantidade,
-  valor_unitario: it.valorUnitario,
-});
-
 const fromParcela = (r: any): Parcela => ({
   id: r.id,
   contaId: r.conta_id,
@@ -949,6 +932,25 @@ export const DB = {
 
   agendamentos: {
     list: () => listTable<Agendamento>("agendamentos", fromAgendamento),
+    // Só o intervalo pedido (datas 'yyyy-mm-dd', inclusive): a grade não baixa anos de histórico.
+    async doPeriodo(de: string, ate: string): Promise<Agendamento[]> {
+      if (semBackend()) return [];
+      const { data, error } = await buscarTodas(() =>
+        sb().from("agendamentos").select("*").gte("data", de).lte("data", ate).order("id", { ascending: true }),
+      );
+      if (error) throw new Error(error.message);
+      return data.map(fromAgendamento);
+    },
+    async contarSerieAPartir(serieId: string, data: string): Promise<number> {
+      if (semBackend()) return 0;
+      const { count, error } = await sb()
+        .from("agendamentos")
+        .select("id", { count: "exact", head: true })
+        .eq("serie_id", serieId)
+        .gte("data", data);
+      if (error) throw new Error(error.message);
+      return count ?? 0;
+    },
 
     // Liga ao paciente os agendamentos que foram criados só com o nome digitado
     // (sem paciente_id) — caso comum: a pessoa liga e agenda ANTES de existir
@@ -1090,45 +1092,56 @@ export const DB = {
       orc.itens = (data ?? []).map(fromOrcItem);
       return orc;
     },
-    // Salva cabeçalho + substitui os itens.
+    // Salva cabeçalho + itens numa transação (RPC salvar_orcamento, 0047).
+    // Se algo falha, nada muda: o orçamento não fica sem itens.
     async salvar(orc: Orcamento): Promise<Orcamento | null> {
       if (semBackend()) {
         throw new Error("Supabase não configurado — não é possível salvar.");
       }
-      const header = await saveTable<Orcamento>("orcamentos", toOrcamento, fromOrcamento, {
-        id: orc.id,
-        pacienteId: orc.pacienteId,
+      const cabecalho = {
+        ...(orc.id ? { id: orc.id } : {}),
+        paciente_id: orc.pacienteId,
         status: orc.status,
         desconto: orc.desconto,
         total: orc.total,
-        observacoes: orc.observacoes,
-      } as Orcamento);
-      await sb().from("orcamento_itens").delete().eq("orcamento_id", header.id!);
-      if (orc.itens && orc.itens.length) {
-        const rows = orc.itens.map((it) => toOrcItem(header.id!, it));
-        const { error } = await sb().from("orcamento_itens").insert(rows);
-        if (error) throw error;
-      }
-      return this.get(header.id!);
+        observacoes: orNull(orc.observacoes) ?? "",
+      };
+      const itens = (orc.itens ?? []).map((it) => ({
+        catalogo_id: it.catalogoId ?? null,
+        descricao: it.descricao,
+        dente: orNull(it.dente),
+        quantidade: it.quantidade,
+        valor_unitario: it.valorUnitario,
+      }));
+      const { data, error } = await sb().rpc("salvar_orcamento", { p_cabecalho: cabecalho, p_itens: itens });
+      if (error) throw error;
+      return this.get(Number(data));
     },
-    // Aprova e gera procedimentos (Pendente) no prontuário do paciente.
+    // Aprova e gera procedimentos (Pendente) no prontuário, numa transação só
+    // (RPC aprovar_orcamento, 0047): ou aprova com os procedimentos, ou nada.
     async aprovar(id: number | string, profissionalId?: number | null): Promise<Orcamento | null> {
       if (semBackend()) throw new Error("Supabase não configurado.");
-      const { error } = await sb()
-        .from("orcamentos")
-        .update({ status: "aprovado", aprovado_em: new Date().toISOString() })
-        .eq("id", id);
-      if (error) throw error;
       const orc = await this.get(id);
-      if (orc && orc.itens && orc.itens.length) {
-        const procs = procedimentosDoOrcamento(orc, profissionalId);
-        await sb().from("procedimentos").insert(procs);
-      }
-      return orc;
+      if (!orc) throw new Error("Orçamento não encontrado.");
+      const procs = orc.itens && orc.itens.length ? procedimentosDoOrcamento(orc, profissionalId) : [];
+      const { error } = await sb().rpc("aprovar_orcamento", {
+        p_id: Number(id),
+        p_procedimentos: procs.map((p) => ({ ...p, orcamento_id: Number(id) })),
+      });
+      if (error) throw error;
+      return this.get(id);
     },
     async setStatus(id: number | string, status: Orcamento["status"]): Promise<void> {
-      if (semBackend()) return;
-      await sb().from("orcamentos").update({ status }).eq("id", id);
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { error } = await sb().from("orcamentos").update({ status }).eq("id", id).neq("status", "aprovado");
+      if (error) throw error;
+    },
+    // Nova versão (E1): a versão aprovada/aceita que foi substituída vira "recusado".
+    // Os procedimentos já lançados por ela não mudam.
+    async marcarSubstituido(id: number | string): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { error } = await sb().from("orcamentos").update({ status: "recusado" }).eq("id", id);
+      if (error) throw error;
     },
     remove: (id: number | string) => removeTable("orcamentos", id),
   },
@@ -1511,13 +1524,14 @@ export const DB = {
     // Aceita a solicitação: cria a consulta na agenda e marca a solicitação como aceita.
     async aceitar(
       sol: SolicitacaoAgendamento,
-      ag: { data: string; hora: number; min: number; dur: number; proc: string; profissionalId?: number },
+      ag: { data: string; hora: number; min: number; dur: number; proc: string; profissionalId?: number; pacienteId?: number },
     ): Promise<void> {
       if (semBackend()) throw new Error("Supabase não configurado.");
       const { data: novo, error: e1 } = await sb()
         .from("agendamentos")
         .insert({
           paciente: sol.nome,
+          paciente_id: ag.pacienteId ?? null,
           telefone: sol.telefone || null,
           proc: ag.proc || sol.procedimento || "Consulta",
           data: ag.data,

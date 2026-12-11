@@ -599,6 +599,8 @@ tbody td { padding: 12px 14px; color: var(--text); vertical-align: middle; }
   border-left: 4px solid var(--sub);
 }
 .appt-block.sublocacao.cont { border-radius: 0 0 6px 6px; padding-top: 2px; }
+/* Continuação de consulta longa (A3): o bloco segue na meia hora de baixo. */
+.appt-block.cont { border-radius: 0 0 6px 6px; padding-top: 2px; min-height: 14px; }
 .agenda-table td.clickable { cursor: pointer; transition: background .1s; }
 .agenda-table td.clickable:hover { background: var(--primary-light); }
 

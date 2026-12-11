@@ -53,8 +53,12 @@ export default function RelacionamentoPage() {
   };
 
   const { de, ate } = useMemo(() => periodoPreset(preset), [preset]);
-  const pacienteDe = (a: Agendamento) =>
-    pacientes.find((p) => (a.pacienteId && p.id === a.pacienteId) || p.nome === a.paciente);
+  // Vínculo (paciente_id) manda; o nome só vale para consulta sem cadastro ligado, e só se for único.
+  const pacienteDe = (a: Agendamento) => {
+    if (a.pacienteId) return pacientes.find((p) => p.id === a.pacienteId);
+    const mesmos = pacientes.filter((p) => p.nome === a.paciente);
+    return mesmos.length === 1 ? mesmos[0] : undefined;
+  };
   const nomeProf = (id?: number) => profissionais.find((p) => p.id === id)?.nome;
 
   const noPeriodo = (a: Agendamento) => a.data >= de && a.data <= ate;
