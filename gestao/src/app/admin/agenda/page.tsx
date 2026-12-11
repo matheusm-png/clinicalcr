@@ -544,7 +544,7 @@ export default function AgendaPage() {
           style={{ "--sub": corProf(appt.profissionalId) ?? "#0f766e", borderRadius: "6px 6px 0 0" } as React.CSSProperties}
         >
           <span style={{ fontSize: 10, fontWeight: 700 }}>
-            {appt.serieId ? "↻ " : ""}{nomeProf(appt.profissionalId) ?? "Sublocação"}
+            {appt.checkoutEm ? "✓ " : appt.checkinEm ? "● " : ""}{appt.serieId ? "↻ " : ""}{nomeProf(appt.profissionalId) ?? "Sublocação"}{appt.checkinEm && !appt.checkoutEm ? " · em uso" : ""}
           </span>
           <span style={{ fontSize: 9, opacity: 0.85 }}>
             {sala ? `${sala} · ` : ""}{hhmm(i)}–{hhmm(f)}

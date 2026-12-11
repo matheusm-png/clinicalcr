@@ -299,6 +299,9 @@ const fromAgendamento = (r: any): Agendamento => ({
   status: r.status,
   sublocacaoModalidade: r.sublocacao_modalidade ?? undefined,
   serieId: r.serie_id ?? undefined,
+  checkinEm: r.checkin_em ?? undefined,
+  checkoutEm: r.checkout_em ?? undefined,
+  sublocacaoValor: r.sublocacao_valor != null ? Number(r.sublocacao_valor) : undefined,
   profissionalId: r.profissional_id ?? undefined,
   marcadorId: r.marcador_id ?? undefined,
   presenca: r.presenca ?? "agendado",
@@ -339,6 +342,10 @@ const fromProfissional = (r: any): Profissional => ({
   ativo: r.ativo,
   comissaoPercentual: r.comissao_percentual != null ? Number(r.comissao_percentual) : 0,
   tipo: r.tipo === "sublocatario" ? "sublocatario" : "clinica",
+  telefone: r.telefone ?? "",
+  precoHora: r.preco_hora != null ? Number(r.preco_hora) : undefined,
+  precoTurno: r.preco_turno != null ? Number(r.preco_turno) : undefined,
+  precoDiaria: r.preco_diaria != null ? Number(r.preco_diaria) : undefined,
   criadoEm: r.created_at,
 });
 const toProfissional = (p: Profissional) => ({
@@ -349,6 +356,15 @@ const toProfissional = (p: Profissional) => ({
   ativo: p.ativo ?? true,
   comissao_percentual: p.comissaoPercentual ?? 0,
   ...(p.tipo ? { tipo: p.tipo } : {}),
+  // Colunas da 0048 só para sublocatário: equipe segue salvando sem elas.
+  ...(p.tipo === "sublocatario"
+    ? {
+        telefone: orNull(p.telefone),
+        preco_hora: p.precoHora ?? null,
+        preco_turno: p.precoTurno ?? null,
+        preco_diaria: p.precoDiaria ?? null,
+      }
+    : {}),
 });
 
 const fromEstoque = (r: any): ItemEstoque => ({
@@ -940,6 +956,20 @@ export const DB = {
       );
       if (error) throw new Error(error.message);
       return data.map(fromAgendamento);
+    },
+    // Check-in/check-out da sublocação: grava só o uso real, sem tocar no resto da reserva.
+    async registrarUso(
+      id: number,
+      uso: { checkinEm?: string | null; checkoutEm?: string | null; dur?: number; sublocacaoValor?: number | null },
+    ): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const patch: Record<string, unknown> = {};
+      if (uso.checkinEm !== undefined) patch.checkin_em = uso.checkinEm;
+      if (uso.checkoutEm !== undefined) patch.checkout_em = uso.checkoutEm;
+      if (uso.dur !== undefined) patch.dur = uso.dur;
+      if (uso.sublocacaoValor !== undefined) patch.sublocacao_valor = uso.sublocacaoValor;
+      const { error } = await sb().from("agendamentos").update(patch).eq("id", id).eq("status", "sublocacao");
+      if (error) throw error;
     },
     async contarSerieAPartir(serieId: string, data: string): Promise<number> {
       if (semBackend()) return 0;

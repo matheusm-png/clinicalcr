@@ -111,6 +111,10 @@ export interface Agendamento {
   status: 'confirmado' | 'pendente' | 'bloqueado' | 'sublocacao';
   sublocacaoModalidade?: 'hora' | 'turno' | 'diaria';
   serieId?: string; // reservas fixas semanais geradas juntas
+  // Uso real da sala (0048): check-in/check-out e valor do uso (sugerido e editado).
+  checkinEm?: string;
+  checkoutEm?: string;
+  sublocacaoValor?: number;
   profissionalId?: number;
   marcadorId?: number;
   presenca?: 'agendado' | 'compareceu' | 'faltou';
@@ -174,6 +178,11 @@ export interface Profissional {
   comissaoPercentual?: number; // % de comissão padrão (ex.: 40 = 40%)
   // 'clinica' = equipe; 'sublocatario' = dentista de fora que aluga sala.
   tipo?: 'clinica' | 'sublocatario';
+  // Só sublocatário (0048): contato e tabela de preço do aluguel de sala.
+  telefone?: string;
+  precoHora?: number;
+  precoTurno?: number;
+  precoDiaria?: number;
   criadoEm?: string;
 }
 

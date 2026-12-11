@@ -2,7 +2,7 @@
 
 # 🚦 COMECE AQUI — estado do projeto e plano de sprints (atualizado 07/12/2026)
 
-App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. Lara/"Mila" (irmã do Matheus, dona da clínica). O Matheus (dono do pedido) está **lançando as fichas antigas uma a uma** e os dois discutiam números que não batiam; por isso houve uma **auditoria completa** (04/12/2026) e um plano de sprints aprovado. **Sprints 0–5 estão feitas e publicadas (a 5 foi publicada em 11/12/2026 SEM teste nas telas — só as RPCs foram testadas no banco). A próxima é a Sprint 6.**
+App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. Lara/"Mila" (irmã do Matheus, dona da clínica). O Matheus (dono do pedido) está **lançando as fichas antigas uma a uma** e os dois discutiam números que não batiam; por isso houve uma **auditoria completa** (04/12/2026) e um plano de sprints aprovado. **Sprints 0–5 estão feitas e publicadas (a 5 foi publicada em 11/12/2026 SEM teste nas telas — só as RPCs foram testadas no banco). A Sprint 6 está pela metade: a parte 1 foi publicada em 11/12/2026, também sem teste nas telas; falta a parte 2.**
 
 > Relatório completo (problemas, evidências, dados reais): `../DOCS/AUDITORIA-SISTEMA-2026-12-04.md` (seção 7 = sprints). Perguntas pendentes da Mila: `../DOCS/SPRINT0-CONFERENCIA-MILA.md`. **`DOCS/` não vai pro git** (só existe nesta máquina); por isso o essencial está repetido aqui.
 
@@ -16,7 +16,7 @@ App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. L
 | 3 | Poder corrigir tudo (editar/desfazer) | ✅ publicada | `b55b99b` |
 | 4 | Pedidos rápidos (alerta de saúde, lixeira, resumo do dia, patrimônio) | ✅ publicada | `cf1d567` |
 | 5 | Agenda e Orçamento prontos para uso | ✅ publicada (sem teste nas telas; migration 0047 aplicada) | ver `git log` |
-| **6** | **Sublocação completa (check-in/out, cobrança, QR)** | ⏳ **PRÓXIMA** (migration 0048) | — |
+| **6** | **Sublocação completa (check-in/out, cobrança, QR)** | 🟡 **parte 1 publicada** (0048: página, parceiros, check-in/out); **parte 2 PRÓXIMA** (0049: cobrança, QR, webhook, caixa, histórico) | ver `git log` |
 | 7 | Antes/depois e receituário próprio | ⏳ depende de material da Mila/cunhado | — |
 | 8 | Robustez e acabamentos | ⏳ (pode andar em paralelo às outras) | — |
 
@@ -78,6 +78,10 @@ Crie dados **"ZZ"** (paciente "ZZ Teste"): renomear o paciente e reabrir a consu
 - **Marcar como pago** (manual) ou pelo webhook → **lança a receita no caixa**: `transacoes_financeiras` tipo `receita`, categoria **"Sublocação"** (já existe no Financeiro), data = dia do pagamento, forma de pagamento, descrição "Sublocação — Dr. X · sala · dd/mm". **Não somar por fora:** o caixa é a fonte (regra de `lib/dinheiro.ts`).
 
 **Depende da Mila / decisões a confirmar:** tabela de preços (hora/turno/diária; igual p/ todos ou por parceiro); **regra de arredondamento** do tempo (minuto a minuto, meia hora ou hora cheia); **InfiniteTag** em Configurações › Minha Clínica (sem ela o link sai em **modo demonstração**, `mock: true`); o que significa a forma **"Descontado"** na planilha; **secretária:** sugerimos que faça check-in/check-out/cobrar mas **não veja a aba Histórico de faturamento nem edite preços** (confirmar com o Matheus).
+
+**Parte 1 — publicada 11/12/2026 (sem teste nas telas):** migration **0048** (`profissionais.telefone/preco_hora/preco_turno/preco_diaria`; `agendamentos.checkin_em/checkout_em/sublocacao_valor`). Página `/admin/sublocacao` com abas Reservas de hoje (check-in, check-in sem reserva, check-out com valor sugerido editável, desfazer check-in), Panorama da semana e Profissionais parceiros. Valor sugerido em `lib/sublocacao.ts`. `DB.agendamentos.registrarUso` grava só o uso. Agenda mostra "● em uso"/"✓".
+**Decisões do Matheus (11/12):** arredondamento em **meia hora para cima** (mínimo 30 min) até a Mila decidir; **secretária não edita preço e não vê o Histórico de faturamento** (`papel === "secretaria"`); entrega em 2 partes.
+**Parte 2 (PRÓXIMA, migration 0049):** tabela `cobrancas_sublocacao`, botões Cobrar/WhatsApp/Marcar como pago na aba de hoje, link InfinitePay + QR (`qrcode`), webhook `sub-`, receita no caixa (categoria "Sublocação"), aba Histórico de faturamento (oculta para secretária). O valor a cobrar já está em `agendamentos.sublocacao_valor`.
 
 **Pronto quando:** uma reserva percorre check-in → check-out → valor sugerido → cobrar (link+QR) → pago → receita aparece no Financeiro e no Dashboard uma única vez; testado com webhook simulado (modo demonstração). Teste real de cobrança só com a InfiniteTag cadastrada.
 
