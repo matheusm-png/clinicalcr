@@ -148,6 +148,15 @@ export default function Sidebar() {
               Solicitações
             </Link>
           </li>
+          <li>
+            <Link href="/admin/sublocacao" className={isActive("/admin/sublocacao") ? "active" : ""}>
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: "17px", height: "17px" }}>
+                <path d="M3 21V8l9-5 9 5v13" />
+                <path d="M9 21v-6h6v6" />
+              </svg>
+              Sublocação
+            </Link>
+          </li>
           </>)}
           {gate("pacientes") && (<>
           <li>
