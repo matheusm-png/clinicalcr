@@ -125,6 +125,21 @@ export interface Agendamento {
   criadoEm?: string;
 }
 
+// Cobrança do uso de sala por um parceiro (0049). Paga → receita no caixa (gatilho).
+export interface CobrancaSublocacao {
+  id?: number;
+  agendamentoId?: number;
+  profissionalId?: number;
+  descricao: string;
+  valor: number;
+  status: 'aberta' | 'paga' | 'cancelada';
+  pagtoLink?: string;
+  pagtoOrderNsu?: string;
+  pagoEm?: string;
+  formaPagamento?: string;
+  criadoEm?: string;
+}
+
 export interface Marcador {
   id?: number;
   nome: string;

@@ -18,6 +18,9 @@ export async function POST(req: Request) {
 
   const admin = createAdminClient();
 
+  // Sublocação (0049): order_nsu "sub-<id>" → cobrancas_sublocacao.
+  if (orderNsu.startsWith("sub-")) return baixaSublocacao(admin, orderNsu, body);
+
   // Localiza a parcela pelo order_nsu que enviamos (= id da parcela).
   const { data: parcela } = await admin
     .from("parcelas")
@@ -63,4 +66,38 @@ export async function POST(req: Request) {
   }
 
   return NextResponse.json({ ok: true }, { status: 200 });
+}
+
+// Baixa da cobrança de sublocação. Revalida com a InfinitePay antes; marcar
+// "paga" dispara o gatilho que lança a receita no caixa (uma vez só).
+async function baixaSublocacao(admin: ReturnType<typeof createAdminClient>, orderNsu: string, body: WebhookPagamento) {
+  const { data: cob } = await admin
+    .from("cobrancas_sublocacao")
+    .select("id, status, clinica_id")
+    .eq("pagto_order_nsu", orderNsu)
+    .maybeSingle();
+  if (!cob) return NextResponse.json({ ok: false }, { status: 200 });
+  if (cob.status === "paga") return NextResponse.json({ ok: true, already: true }, { status: 200 });
+  if (cob.status === "cancelada") return NextResponse.json({ ok: false, cancelada: true }, { status: 200 });
+
+  const { data: clinica } = await admin.from("clinicas").select("infinitepay_handle").eq("id", cob.clinica_id).maybeSingle();
+  const handle = clinica?.infinitepay_handle ?? "";
+  if (!handle) return NextResponse.json({ ok: false }, { status: 200 });
+
+  const confirmado = await confirmarPagamento({ handle, orderNsu, transactionNsu: body.transaction_nsu, slug: body.invoice_slug });
+  if (!confirmado) return NextResponse.json({ ok: false, confirmado: false }, { status: 200 });
+
+  const { error } = await admin
+    .from("cobrancas_sublocacao")
+    .update({
+      status: "paga",
+      pago_em: hojeISO(),
+      forma_pagamento: body.capture_method === "pix" ? "Pix (InfinitePay)" : "Cartão (InfinitePay)",
+      pagto_slug: body.invoice_slug ?? null,
+      transacao_id: body.transaction_nsu ?? null,
+    })
+    .eq("id", cob.id)
+    .eq("status", "aberta");
+  if (error) console.error("[webhook] baixa sublocação:", error.message);
+  return NextResponse.json({ ok: !error }, { status: 200 });
 }
