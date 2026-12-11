@@ -9,8 +9,9 @@ export async function POST(req: Request) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
 
-  let body: { parcelaId?: number };
+  let body: { parcelaId?: number; cobrancaSubId?: number };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "JSON inválido." }, { status: 400 }); }
+  if (body.cobrancaSubId) return linkSublocacao(req, supabase, body.cobrancaSubId);
   if (!body.parcelaId) return NextResponse.json({ error: "Informe a parcela." }, { status: 400 });
 
   // Carrega parcela (RLS garante que é da clínica do usuário).
@@ -56,6 +57,46 @@ export async function POST(req: Request) {
     // Guarda o link e o order_nsu na parcela (p/ o webhook localizar).
     await supabase.from("parcelas").update({ pagto_link: url, pagto_order_nsu: orderNsu }).eq("id", parcela.id);
 
+    return NextResponse.json({ url, mock, configurado: infinitepayConfigurado(handle) });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Falha ao gerar link." }, { status: 502 });
+  }
+}
+
+// Sublocação (0049): link para a cobrança do uso de sala. order_nsu "sub-<id>"
+// faz o webhook dar baixa em cobrancas_sublocacao, não em parcelas.
+async function linkSublocacao(req: Request, supabase: Awaited<ReturnType<typeof createClient>>, id: number) {
+  const { data: cob } = await supabase
+    .from("cobrancas_sublocacao")
+    .select("id, valor, status, descricao, profissional_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (!cob) return NextResponse.json({ error: "Cobrança não encontrada." }, { status: 404 });
+  if (cob.status !== "aberta") return NextResponse.json({ error: "Esta cobrança não está em aberto." }, { status: 409 });
+  if (!(Number(cob.valor) > 0)) return NextResponse.json({ error: "Cobrança sem valor." }, { status: 400 });
+
+  let nome = "", tel = "";
+  if (cob.profissional_id) {
+    const { data: prof } = await supabase.from("profissionais").select("nome, telefone").eq("id", cob.profissional_id).maybeSingle();
+    nome = prof?.nome ?? "";
+    tel = (prof?.telefone ?? "").replace(/\D/g, "");
+  }
+  const { data: clinica } = await supabase.from("clinicas").select("infinitepay_handle").limit(1).maybeSingle();
+  const handle = clinica?.infinitepay_handle ?? "";
+  const origin = new URL(req.url).origin;
+  const orderNsu = `sub-${cob.id}`;
+
+  try {
+    const { url, mock } = await criarLink({
+      handle,
+      orderNsu,
+      redirectUrl: `${origin}/admin/sublocacao`,
+      webhookUrl: `${origin}/api/pagamentos/webhook`,
+      items: [{ quantity: 1, price: Math.round(Number(cob.valor) * 100), description: (cob.descricao || "Sublocação de sala").slice(0, 120) }],
+      customer: nome ? { name: nome, phone_number: tel || undefined } : undefined,
+    });
+    const { error } = await supabase.from("cobrancas_sublocacao").update({ pagto_link: url, pagto_order_nsu: orderNsu }).eq("id", cob.id);
+    if (error) return NextResponse.json({ error: "Link gerado, mas não foi possível guardá-lo." }, { status: 500 });
     return NextResponse.json({ url, mock, configurado: infinitepayConfigurado(handle) });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Falha ao gerar link." }, { status: 502 });

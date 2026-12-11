@@ -23,6 +23,7 @@ import {
   Documento,
   Profissional,
   Marcador,
+  CobrancaSublocacao,
   ModeloDoc,
   Medicamento,
   ModeloAnamnese,
@@ -331,6 +332,20 @@ const toAgendamento = (a: Agendamento) => ({
   recuperacao: a.recuperacao ?? null,
   cancelado: a.cancelado ?? false,
   obs: orNull(a.obs),
+});
+
+const fromCobrancaSub = (r: any): CobrancaSublocacao => ({
+  id: r.id,
+  agendamentoId: r.agendamento_id ?? undefined,
+  profissionalId: r.profissional_id ?? undefined,
+  descricao: r.descricao ?? "Sublocação",
+  valor: Number(r.valor),
+  status: r.status,
+  pagtoLink: r.pagto_link ?? undefined,
+  pagtoOrderNsu: r.pagto_order_nsu ?? undefined,
+  pagoEm: r.pago_em ?? undefined,
+  formaPagamento: r.forma_pagamento ?? undefined,
+  criadoEm: r.created_at,
 });
 
 const fromProfissional = (r: any): Profissional => ({
@@ -1580,6 +1595,69 @@ export const DB = {
         .update({ status: "aceita", agendamento_id: novo.id })
         .eq("id", sol.id!);
       if (e2) throw e2;
+    },
+  },
+
+  // Cobrança do uso de sala (0049). A receita no caixa é lançada pelo gatilho
+  // do banco quando vira "paga" — nunca lançar à parte.
+  cobrancasSub: {
+    async porAgendamentos(ids: number[]): Promise<CobrancaSublocacao[]> {
+      if (semBackend() || ids.length === 0) return [];
+      const out: CobrancaSublocacao[] = [];
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data, error } = await sb()
+          .from("cobrancas_sublocacao")
+          .select("*")
+          .in("agendamento_id", ids.slice(i, i + 200))
+          .order("id");
+        if (error) throw new Error(error.message);
+        out.push(...(data ?? []).map(fromCobrancaSub));
+      }
+      return out;
+    },
+    // Cria a cobrança de um uso. O banco recusa uma 2ª não cancelada (23505).
+    async criar(c: { agendamentoId: number; profissionalId?: number; valor: number; descricao: string }): Promise<CobrancaSublocacao> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { data, error } = await sb()
+        .from("cobrancas_sublocacao")
+        .insert({
+          agendamento_id: c.agendamentoId,
+          profissional_id: c.profissionalId ?? null,
+          valor: c.valor,
+          descricao: c.descricao.slice(0, 200),
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      return fromCobrancaSub(data);
+    },
+    async marcarPaga(id: number, pagoEm: string, forma: string): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { error } = await sb()
+        .from("cobrancas_sublocacao")
+        .update({ status: "paga", pago_em: pagoEm, forma_pagamento: forma })
+        .eq("id", id)
+        .neq("status", "cancelada");
+      if (error) throw error;
+    },
+    // Desfazer pagamento (marcado por engano): volta a aberta e o gatilho tira do caixa.
+    async desfazerPagamento(id: number): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { error } = await sb()
+        .from("cobrancas_sublocacao")
+        .update({ status: "aberta", pago_em: null, forma_pagamento: null })
+        .eq("id", id)
+        .eq("status", "paga");
+      if (error) throw error;
+    },
+    async cancelar(id: number): Promise<void> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { error } = await sb()
+        .from("cobrancas_sublocacao")
+        .update({ status: "cancelada" })
+        .eq("id", id)
+        .eq("status", "aberta");
+      if (error) throw error;
     },
   },
 
