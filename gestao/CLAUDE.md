@@ -2,7 +2,7 @@
 
 # 🚦 COMECE AQUI — estado do projeto e plano de sprints (atualizado 07/12/2026)
 
-App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. Lara/"Mila" (irmã do Matheus, dona da clínica). O Matheus (dono do pedido) está **lançando as fichas antigas uma a uma** e os dois discutiam números que não batiam; por isso houve uma **auditoria completa** (04/12/2026) e um plano de sprints aprovado. **Sprints 0–5 estão feitas e publicadas (a 5 foi publicada em 11/12/2026 SEM teste nas telas — só as RPCs foram testadas no banco). A Sprint 6 foi publicada inteira em 11/12/2026 (partes 1 e 2), também sem teste nas telas e sem cobrança real (InfiniteTag não cadastrada). A próxima é a Sprint 7 (ou a 8, que anda em paralelo).**
+App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. Lara/"Mila" (irmã do Matheus, dona da clínica). O Matheus (dono do pedido) está **lançando as fichas antigas uma a uma** e os dois discutiam números que não batiam; por isso houve uma **auditoria completa** (04/12/2026) e um plano de sprints aprovado. **Sprints 0–5 estão feitas e publicadas (a 5 foi publicada em 11/12/2026 SEM teste nas telas — só as RPCs foram testadas no banco). A Sprint 6 foi publicada inteira em 11/12/2026 (partes 1 e 2), também sem teste nas telas e sem cobrança real (InfiniteTag não cadastrada). A Sprint 8 foi publicada em 11/12/2026 (itens 1–7; o 8 depende da Mila e o 9 fica para quando o volume crescer). Próximo: Sprint 7, quando chegar o material da Mila/cunhado, e o resto da 8.**
 
 > Relatório completo (problemas, evidências, dados reais): `../DOCS/AUDITORIA-SISTEMA-2026-12-04.md` (seção 7 = sprints). Perguntas pendentes da Mila: `../DOCS/SPRINT0-CONFERENCIA-MILA.md`. **`DOCS/` não vai pro git** (só existe nesta máquina); por isso o essencial está repetido aqui.
 
@@ -18,7 +18,7 @@ App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. L
 | 5 | Agenda e Orçamento prontos para uso | ✅ publicada (sem teste nas telas; migration 0047 aplicada) | ver `git log` |
 | 6 | Sublocação completa (check-in/out, cobrança, QR) | ✅ publicada (0048 + 0049; sem teste nas telas nem cobrança real) | ver `git log` |
 | **7** | **Antes/depois e receituário próprio** | ⏳ **PRÓXIMA** — depende de material da Mila/cunhado | — |
-| 8 | Robustez e acabamentos | ⏳ (pode andar em paralelo às outras) | — |
+| 8 | Robustez e acabamentos | 🟡 itens 1–7 publicados (0050; sem teste nas telas); falta 8 (comissão por vigência, depende da Mila) e 9 (escala) | ver `git log` |
 
 ## O que já existe (não refazer)
 
@@ -118,6 +118,9 @@ Crie dados **"ZZ"** (paciente "ZZ Teste"): renomear o paciente e reabrir a consu
 8. **Comissão:** mudar o % do profissional **recalcula todo o histórico**; guardar o % vigente no momento (ex.: em cada procedimento concluído ou tabela de vigência). **Alinhar com o trabalho de taxas/comissão** (depende das respostas da Mila).
 9. **Escala (continuação do F5):** Dashboard/Relatórios/Comissões ainda baixam tabelas inteiras (paginadas) e somam no navegador; passar a filtrar por período no banco (e/ou views/RPC de totais) quando o volume crescer.
 10. Dívida de lint existente (`any` em `lib/db.ts`, regras do React Compiler): **não aumentar**; limpar só se sobrar tempo.
+
+**Feito em 11/12/2026 (itens 1–7):** permissões por endereço em `src/proxy.ts` usando `telaBloqueada()`/`regraDaRota()` de `lib/permissoes.ts` (manda para `/admin?sem_acesso=<tela>`, aviso em `components/AvisoSemAcesso.tsx`; toda tela nova de `/admin` precisa entrar no mapa `ROTAS`). Migration **0050**: desfazer a baixa de uma parcela solta a conciliação no banco (antes, com a secretária, o update no caixa dava 0 linhas sem erro). `linksPaciente.criar` devolve `{token, aviso}`. O webhook usa as formas `PIX` e `Cartão de Crédito`. O status em massa do odontograma só muda o procedimento se todos os dentes estiverem marcados; senão pergunta. Numeração de prontuários e status em massa mostram "X de Y" e continuam de onde pararam. A busca de pacientes ignora acento e máscara. "Editar Perfil" do prontuário abre `/admin/pacientes?editar=ID&voltar=prontuario`.
+**Lição de teste (RLS):** ao simular a secretária em SQL, crie os dados com `clinica_id` explícito; senão o update dela afeta 0 linhas e o teste parece falhar.
 
 **Pronto quando:** secretária não consegue abrir telas de caixa nem por endereço; nenhuma escrita no banco falha em silêncio; pagamento online leva nome/telefone e entra na lista única de formas.
 

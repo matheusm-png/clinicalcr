@@ -31,9 +31,9 @@ export async function POST(req: Request) {
     .maybeSingle();
   let pacienteNome = "", pacienteTel = "";
   if (conta?.paciente_id) {
-    const { data: pac } = await supabase.from("pacientes").select("nome, telefone").eq("id", conta.paciente_id).maybeSingle();
+    const { data: pac } = await supabase.from("pacientes").select("nome, tel").eq("id", conta.paciente_id).maybeSingle();
     pacienteNome = pac?.nome ?? "";
-    pacienteTel = pac?.telefone ?? "";
+    pacienteTel = (pac?.tel ?? "").replace(/\D/g, "");
   }
 
   // Handle (InfiniteTag) da clínica.
@@ -55,7 +55,9 @@ export async function POST(req: Request) {
     });
 
     // Guarda o link e o order_nsu na parcela (p/ o webhook localizar).
-    await supabase.from("parcelas").update({ pagto_link: url, pagto_order_nsu: orderNsu }).eq("id", parcela.id);
+    const { error: eUp } = await supabase.from("parcelas").update({ pagto_link: url, pagto_order_nsu: orderNsu }).eq("id", parcela.id);
+    // Sem o order_nsu gravado o webhook não acha a parcela: não entregar um link que nunca dá baixa.
+    if (eUp) return NextResponse.json({ error: "Link gerado, mas não foi possível guardá-lo. Tente de novo." }, { status: 500 });
 
     return NextResponse.json({ url, mock, configurado: infinitepayConfigurado(handle) });
   } catch (e) {

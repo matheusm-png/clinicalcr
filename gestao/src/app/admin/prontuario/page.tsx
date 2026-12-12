@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { FORMAS_PAGAMENTO, parcelasValidas } from "@/lib/dinheiro";
-import { DB, usuarioAtual, dataProcedimento, nomeNormalizado, camposAlterados } from "@/lib/db";
+import { DB, usuarioAtual, dataProcedimento, nomeNormalizado } from "@/lib/db";
 import { Paciente, Procedimento, Anamnese, Profissional, ModeloAnamnese, ProcedimentoCatalogo, Orcamento, ContaReceber, Agendamento } from "@/lib/types";
 import Topbar from "@/components/Topbar";
 import Odontograma, { catProc } from "@/components/Odontograma";
@@ -89,7 +89,6 @@ function ProntuarioContent() {
   // Modals state
   const [isProcModalOpen, setIsProcModalOpen] = useState(false);
   const [isFichaDenteOpen, setIsFichaDenteOpen] = useState(false);
-  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
 
   // Ficha Dente state
   const [selectedDenteNum, setSelectedDenteNum] = useState<string>("");
@@ -111,11 +110,6 @@ function ProntuarioContent() {
   const [procRetornoObs, setProcRetornoObs] = useState("");
 
   // Profile Edit Form State
-  const [editNome, setEditNome] = useState("");
-  const [editTel, setEditTel] = useState("");
-  const [editPlano, setEditPlano] = useState("");
-  const [editCpf, setEditCpf] = useState("");
-  const [editNascimento, setEditNascimento] = useState("");
 
   useEffect(() => {
     loadPaciente();
@@ -197,12 +191,6 @@ function ProntuarioContent() {
       );
       localStorage.setItem("lcr-selected-paciente", JSON.stringify(currentPaciente));
 
-      // Prefill Profile Edit
-      setEditNome(currentPaciente.nome);
-      setEditTel(currentPaciente.tel);
-      setEditPlano(currentPaciente.plano);
-      setEditCpf(currentPaciente.cpf);
-      setEditNascimento(currentPaciente.nascimento || "");
     }
   };
 
@@ -401,24 +389,43 @@ function ProntuarioContent() {
   // Ação em massa: aplica um estado aos procedimentos dos dentes selecionados.
   const aplicarStatusMassa = async (estado: "a-realizar" | "realizado" | "pre-existente") => {
     const status = estado === "realizado" ? "Concluído" : estado === "a-realizar" ? "Pendente" : "Cancelado";
-    const alvo = procedimentos.filter((p: any) => {
-      const dentes = dentesDoTexto(p.dente);
-      return dentes.some((d: string) => selectedTeeth.has(d));
-    });
-    if (alvo.length === 0) {
+    // Só age no procedimento cujos dentes estão TODOS selecionados. Prótese 14–16
+    // com só o 15 marcado não muda sem perguntar.
+    const tocados = procedimentos.filter((p) => dentesDoTexto(p.dente).some((d: string) => selectedTeeth.has(d)));
+    const inteiros = tocados.filter((p) => dentesDoTexto(p.dente).every((d: string) => selectedTeeth.has(d)));
+    const parciais = tocados.filter((p) => !inteiros.includes(p));
+    if (tocados.length === 0) {
       showToast("Nenhum procedimento registrado nos dentes selecionados. Use “+ Novo procedimento”.", "error");
       return;
     }
+    let alvo = inteiros;
+    if (parciais.length > 0) {
+      const lista = parciais.map((p) => `• ${p.procedimento} (dentes ${p.dente})`).join("\n");
+      const incluir = await confirm(
+        `Estes procedimentos também cobrem dentes que você não selecionou:\n${lista}\n\nAplicar ao procedimento inteiro? (Não = mudar só os que estão totalmente selecionados${inteiros.length ? "" : ", ou seja, nenhum"}.)`,
+        { okLabel: "Aplicar ao inteiro", cancelLabel: "Não" },
+      );
+      if (incluir) alvo = tocados;
+    }
+    // Pula o que já está no status: refazer depois de uma falha continua de onde parou.
+    const pendentes = alvo.filter((p) => p.status !== status);
+    if (pendentes.length === 0) {
+      if (alvo.length > 0) showToast("Esses procedimentos já estão nesse status.", "success");
+      return;
+    }
+    let feitos = 0;
     try {
-      for (const p of alvo) {
+      for (const p of pendentes) {
         const salvo = await DB.procedimentos.save({ ...p, status });
         await DB.contas.sincronizarDoProcedimento({ ...salvo, orcamentoId: p.orcamentoId });
+        feitos++;
       }
       setSelectedTeeth(new Set());
       await loadPaciente();
-      showToast(`${alvo.length} procedimento(s) atualizado(s).`, "success");
+      showToast(`${feitos} procedimento(s) atualizado(s).`, "success");
     } catch {
-      showToast("Não foi possível atualizar os procedimentos.", "error");
+      await loadPaciente();
+      showToast(`Parou no meio: ${feitos} de ${pendentes.length} atualizados. Clique de novo para continuar os que faltam.`, "error");
     }
   };
 
@@ -434,31 +441,6 @@ function ProntuarioContent() {
     } else {
       setSelectedTeeth(new Set([num]));
       handleOpenProcModal(num);
-    }
-  };
-
-  const handleSaveProfile = async () => {
-    if (!editNome || !editTel) {
-      showToast("Preencha os campos obrigatórios (Nome e Telefone).", "error");
-      return;
-    }
-
-    const updatedPaciente: Paciente = {
-      ...paciente,
-      nome: editNome,
-      tel: editTel,
-      plano: editPlano,
-      cpf: editCpf,
-      nascimento: editNascimento,
-    };
-
-    try {
-      await DB.pacientes.atualizar(paciente.id!, camposAlterados(paciente, updatedPaciente));
-      setIsEditProfileOpen(false);
-      await loadPaciente();
-      showToast("Dados do paciente atualizados.", "success");
-    } catch {
-      showToast("Não foi possível salvar os dados do paciente.", "error");
     }
   };
 
@@ -523,7 +505,7 @@ function ProntuarioContent() {
           </svg>
           {exportando ? "Exportando…" : "Exportar dados (LGPD)"}
         </button>
-        <button className="btn btn-outline btn-sm" onClick={() => setIsEditProfileOpen(true)}>
+        <button className="btn btn-outline btn-sm" onClick={() => router.push(`/admin/pacientes?editar=${paciente.id}&voltar=prontuario`)} title="Abre o cadastro completo do paciente">
           <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" style={{ width: 15, height: 15 }}>
             <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
             <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
@@ -1497,58 +1479,6 @@ function ProntuarioContent() {
                   }}
                 >
                   + Novo Procedimento no Dente {selectedDenteNum}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Modal Editar Perfil */}
-        {isEditProfileOpen && (
-          <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setIsEditProfileOpen(false)}>
-            <div className="modal">
-              <div className="modal-header">
-                <span className="modal-title">Editar Perfil do Paciente</span>
-                <button className="modal-close" onClick={() => setIsEditProfileOpen(false)}>
-                  &times;
-                </button>
-              </div>
-              <div className="modal-body">
-                <div className="form-group">
-                  <label className="form-label">Nome Completo *</label>
-                  <input type="text" className="form-control" value={editNome} onChange={(e) => setEditNome(e.target.value)} />
-                </div>
-                <div className="form-row form-row-2">
-                  <div className="form-group">
-                    <label className="form-label">CPF</label>
-                    <input type="text" className="form-control" value={editCpf} onChange={(e) => setEditCpf(e.target.value)} />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Telefone *</label>
-                    <input type="text" className="form-control" value={editTel} onChange={(e) => setEditTel(e.target.value)} />
-                  </div>
-                </div>
-                <div className="form-row form-row-2">
-                  <div className="form-group">
-                    <label className="form-label">Data de Nascimento</label>
-                    <input type="date" className="form-control" value={editNascimento} onChange={(e) => setEditNascimento(e.target.value)} />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Plano</label>
-                    <select className="form-control" value={editPlano} onChange={(e) => setEditPlano(e.target.value)}>
-                      <option value="Particular">Particular</option>
-                      <option value="Unimed">Unimed</option>
-                      <option value="Bradesco Saúde">Bradesco Saúde</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button className="btn btn-outline" onClick={() => setIsEditProfileOpen(false)}>
-                  Cancelar
-                </button>
-                <button className="btn btn-primary" onClick={handleSaveProfile}>
-                  Salvar Alterações
                 </button>
               </div>
             </div>

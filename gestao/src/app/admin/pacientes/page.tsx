@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { DB, camposAlterados, possiveisDuplicados } from "@/lib/db";
+import { DB, camposAlterados, possiveisDuplicados, nomeNormalizado } from "@/lib/db";
 import { Paciente } from "@/lib/types";
 import { TERMO_LGPD_TEXTO, TERMO_LGPD_VERSAO } from "@/lib/lgpd/termo";
 import Topbar from "@/components/Topbar";
@@ -244,15 +244,21 @@ export default function PacientesPage() {
     ))) return;
 
     setNumerando(true);
+    // Pula quem já tem o número certo: se parar no meio, "Numerar" de novo continua.
+    const faltam = numeracaoPreview.filter((it) => Number(it.paciente.prontuario) !== it.numero);
+    let feitos = 0;
     try {
-      for (const item of numeracaoPreview) {
+      for (const item of faltam) {
         await DB.pacientes.atualizar(item.paciente.id!, { prontuario: item.numero });
+        item.paciente.prontuario = item.numero;
+        feitos++;
       }
       setNumeracaoOpen(false);
       await loadData();
       showToast(`${numeracaoPreview.length} prontuário(s) numerados.`, "success");
     } catch {
-      showToast("Não foi possível concluir a numeração.", "error");
+      // A janela continua aberta: clicar em "Numerar" de novo faz só os que faltam.
+      showToast(`Parou no meio: ${feitos} de ${faltam.length} gravados. Clique em Numerar de novo para continuar.`, "error");
     } finally {
       setNumerando(false);
     }
@@ -280,6 +286,23 @@ export default function PacientesPage() {
     setActiveTab("dados");
     setIsModalOpen(true);
   };
+
+  // "Editar Perfil" do prontuário chega com ?editar=ID&voltar=prontuario: abre o
+  // cadastro completo (o mesmo formulário daqui) e, ao salvar, volta ao prontuário.
+  const [voltarProntuario, setVoltarProntuario] = useState<number | null>(null);
+  useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    const id = Number(qs.get("editar"));
+    if (!id) return;
+    window.history.replaceState(null, "", "/admin/pacientes");
+    (async () => {
+      const p = await DB.pacientes.get(id);
+      if (!p) return showToast("Paciente não encontrado.", "error");
+      if (qs.get("voltar") === "prontuario") setVoltarProntuario(id);
+      handleOpenEditModal(p);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSave = async () => {
     if (!nome) {
@@ -343,6 +366,12 @@ export default function PacientesPage() {
       }
 
       setIsModalOpen(false);
+      if (voltarProntuario != null && editingId === voltarProntuario) {
+        setVoltarProntuario(null);
+        showToast("Paciente atualizado.", "success");
+        router.push(`/admin/prontuario?id=${voltarProntuario}`);
+        return;
+      }
       await loadData();
       showToast(
         vinculadas > 0
@@ -452,13 +481,15 @@ export default function PacientesPage() {
     router.push(`/admin/prontuario?id=${p.id}`);
   };
 
+  // Nome sem acento/maiúscula; CPF e telefone só pelos dígitos (ignora máscara).
+  const buscaNome = nomeNormalizado(search);
+  const buscaDigitos = search.replace(/\D/g, "");
   const filteredPatients = patients.filter((p) => {
-    const query = search.toLowerCase();
     const matchesSearch =
-      !search ||
-      p.nome.toLowerCase().includes(query) ||
-      p.cpf.includes(query) ||
-      p.tel.includes(query);
+      !buscaNome ||
+      nomeNormalizado(p.nome).includes(buscaNome) ||
+      (buscaDigitos.length >= 3 &&
+        ((p.cpf ?? "").replace(/\D/g, "").includes(buscaDigitos) || (p.tel ?? "").replace(/\D/g, "").includes(buscaDigitos)));
     const matchesStatus = !statusFilter || p.status === statusFilter;
     return matchesSearch && matchesStatus;
   });

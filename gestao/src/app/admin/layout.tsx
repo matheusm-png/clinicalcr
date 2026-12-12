@@ -2,6 +2,7 @@ import Sidebar from "@/components/Sidebar";
 import AssistenteFlutuante from "@/components/AssistenteFlutuante";
 import ResumoDoDia from "@/components/ResumoDoDia";
 import { ToastProvider } from "@/components/Toast";
+import AvisoSemAcesso from "@/components/AvisoSemAcesso";
 
 export default function AdminLayout({
   children,
@@ -17,6 +18,7 @@ export default function AdminLayout({
         </div>
         <AssistenteFlutuante />
         <ResumoDoDia />
+        <AvisoSemAcesso />
       </div>
     </ToastProvider>
   );
