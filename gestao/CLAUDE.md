@@ -57,7 +57,9 @@ App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. L
 
 **Decisões da Sprint 5:** nova versão de orçamento aprovado marca a antiga como `recusado` (sem status novo) e a aprovação da nova relança procedimentos (apagar repetidos no prontuário). Aceite pelo link (`api/p/[token]`) segue sem RPC (rollback manual). Agenda carrega semana ±1 (`DB.agendamentos.doPeriodo`).
 
-### Como testar a Sprint 5 (PENDENTE — nunca rodado nas telas)
+**Teste nas telas feito em 12/12/2026** (agenda, orçamento, sublocação, odontograma em massa, editar perfil, auditoria) com dados ZZ, apagados no fim. Achados: catálogo de procedimentos **vazio** no banco (importar o padrão antes de usar orçamento); cobrança de orçamento substituído/excluído ficava aberta → corrigido: nova versão, Recusar e Excluir **cancelam a cobrança sem pagamento** do orçamento; com pagamento ela fica e aparece um aviso para ajustar em A Receber (`DB.contas.ativasDoOrcamento`/`cancelarVarias`).
+
+### Como testar a Sprint 5 (roteiro)
 Crie dados **"ZZ"** (paciente "ZZ Teste"): renomear o paciente e reabrir a consulta (nome muda, vínculo permanece); duas consultas no mesmo horário (ambas visíveis; aviso de conflito); aprovar → tentar editar → nova versão (procedimentos não duplicam); gerar cobrança 2× (2ª recusada); recusar; salvar orçamento com falha simulada (itens preservados). **Apague tudo no final.**
 
 ## 🗺️ SPRINT 6 — Sublocação completa

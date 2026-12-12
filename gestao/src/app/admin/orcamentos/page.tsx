@@ -203,6 +203,24 @@ export default function OrcamentosPage() {
   };
   const removeItem = (i: number) => setItens((arr) => arr.filter((_, idx) => idx !== i));
 
+  // Orçamento que sai de cena (nova versão, recusado, excluído): a cobrança dele que
+  // ainda não recebeu nada é cancelada; a que já tem pagamento fica, para decidir em
+  // "A Receber" (cancelar apagaria o saldo; manter cobraria em dobro com a nova versão).
+  const soltarCobrancas = async (ativas: { id: number; pago: number }[]): Promise<{ msg: string; manteve: boolean }> => {
+    const comPagamento = ativas.filter((c) => c.pago > 0);
+    const semPagamento = ativas.filter((c) => c.pago <= 0);
+    await DB.contas.cancelarVarias(semPagamento.map((c) => c.id));
+    if (comPagamento.length) {
+      const pago = comPagamento.reduce((s, c) => s + c.pago, 0);
+      return {
+        msg: ` A cobrança dele já tem ${brl(pago)} recebido e foi mantida: ajuste o saldo em "A Receber".`,
+        manteve: true,
+      };
+    }
+    return { msg: semPagamento.length ? " A cobrança em aberto dele foi cancelada." : "", manteve: false };
+  };
+  const ERRO_COBRANCA = ' Mas a cobrança dele não pôde ser cancelada: cancele em "A Receber".';
+
   const salvar = async () => {
     if (!pacienteId) return showToast("Selecione o paciente.", "error");
     if (itens.length === 0) return showToast("Adicione ao menos um procedimento.", "error");
@@ -219,16 +237,25 @@ export default function OrcamentosPage() {
       };
       await DB.orcamentos.salvar(payload);
       let avisoAntiga = false;
+      let cob = { msg: "", manteve: false };
+      let erroCob = false;
       if (novaVersaoDe) {
         try { await DB.orcamentos.marcarSubstituido(novaVersaoDe); } catch { avisoAntiga = true; }
+        if (!avisoAntiga) {
+          try { cob = await soltarCobrancas(await DB.contas.ativasDoOrcamento(novaVersaoDe)); } catch { erroCob = true; }
+        }
       }
       setIsOpen(false);
       await load();
       showToast(
         avisoAntiga
           ? "Nova versão criada, mas a antiga não pôde ser marcada como substituída."
-          : editId ? "Orçamento atualizado." : novaVersaoDe ? "Nova versão criada em rascunho. A anterior ficou como recusada." : "Orçamento criado.",
-        avisoAntiga ? "error" : "success",
+          : editId
+            ? "Orçamento atualizado."
+            : novaVersaoDe
+              ? "Nova versão criada em rascunho. A anterior ficou como recusada." + (erroCob ? ERRO_COBRANCA : cob.msg)
+              : "Orçamento criado.",
+        avisoAntiga || erroCob ? "error" : cob.manteve ? "info" : "success",
       );
       setNovaVersaoDe(null);
     } catch {
@@ -260,11 +287,20 @@ export default function OrcamentosPage() {
 
   const remover = async (orc: Orcamento) => {
     if (orc.id == null) return;
-    if (!(await confirm("Excluir este orçamento?", { danger: true, okLabel: "Excluir" }))) return;
+    const temCob = comCobranca.has(orc.id);
+    const pergunta = temCob
+      ? "Excluir este orçamento? A cobrança dele em \"A Receber\" será cancelada se ainda não tiver pagamento."
+      : "Excluir este orçamento?";
+    if (!(await confirm(pergunta, { danger: true, okLabel: "Excluir" }))) return;
     try {
+      // Antes de excluir: depois o vínculo some (orcamento_id vira nulo).
+      const ativas = temCob ? await DB.contas.ativasDoOrcamento(orc.id) : [];
       await DB.orcamentos.remove(orc.id);
+      let cob = { msg: "", manteve: false };
+      let erroCob = false;
+      try { cob = await soltarCobrancas(ativas); } catch { erroCob = true; }
       await load();
-      showToast("Orçamento excluído.", "success");
+      showToast("Orçamento excluído." + (erroCob ? ERRO_COBRANCA : cob.msg), erroCob ? "error" : cob.manteve ? "info" : "success");
     } catch {
       showToast("Não foi possível excluir.", "error");
     }
@@ -292,8 +328,11 @@ export default function OrcamentosPage() {
     if (!(await confirm("Marcar este orçamento como recusado pelo paciente?", { okLabel: "Recusar" }))) return;
     try {
       await DB.orcamentos.setStatus(orc.id, "recusado");
+      let cob = { msg: "", manteve: false };
+      let erroCob = false;
+      try { cob = await soltarCobrancas(await DB.contas.ativasDoOrcamento(orc.id)); } catch { erroCob = true; }
       await load();
-      showToast("Orçamento marcado como recusado.", "success");
+      showToast("Orçamento marcado como recusado." + (erroCob ? ERRO_COBRANCA : cob.msg), erroCob ? "error" : cob.manteve ? "info" : "success");
     } catch {
       showToast("Não foi possível marcar como recusado.", "error");
     }
@@ -441,6 +480,9 @@ export default function OrcamentosPage() {
                 {novaVersaoDe && (
                   <div style={{ fontSize: 13, background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", marginBottom: 12 }}>
                     Este orçamento já foi aprovado{orcamentos.find((o) => o.id === novaVersaoDe)?.aceiteEm ? " e aceito pelo paciente" : ""}. Salvar cria uma <strong>nova versão em rascunho</strong> e marca a anterior como recusada. Os procedimentos já lançados não mudam: ao aprovar a nova versão eles são lançados de novo, então apague os repetidos no prontuário.
+                    {comCobranca.has(novaVersaoDe) && (
+                      <> A cobrança da versão anterior será <strong>cancelada</strong> se ainda não tiver pagamento (se tiver, fica em &quot;A Receber&quot; para você ajustar).</>
+                    )}
                   </div>
                 )}
                 <div className="form-group">
