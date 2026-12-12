@@ -1193,7 +1193,9 @@ export const DB = {
 
   // Link /p/<token> pro paciente aceitar orçamento / assinar anamnese (0034).
   linksPaciente: {
-    async criar(l: { pacienteId: number; orcamentoId?: number; anamneseId?: number }): Promise<string> {
+    // Devolve o token e, se o orçamento não pôde ser marcado como "enviado",
+    // um aviso (o link vale mesmo assim; a tela mostra o aviso).
+    async criar(l: { pacienteId: number; orcamentoId?: number; anamneseId?: number }): Promise<{ token: string; aviso?: string }> {
       if (semBackend()) throw new Error("Supabase não configurado.");
       const { data, error } = await sb()
         .from("links_paciente")
@@ -1210,9 +1212,17 @@ export const DB = {
       }
       // Orçamento que sai pro paciente deixa de ser rascunho.
       if (l.orcamentoId) {
-        await sb().from("orcamentos").update({ status: "enviado" }).eq("id", l.orcamentoId).eq("status", "rascunho");
+        const { error: eStatus } = await sb()
+          .from("orcamentos")
+          .update({ status: "enviado" })
+          .eq("id", l.orcamentoId)
+          .eq("status", "rascunho");
+        if (eStatus) {
+          console.error("[DB] marcar orçamento como enviado:", eStatus.message);
+          return { token: data.token as string, aviso: "Link criado, mas o orçamento não foi marcado como enviado." };
+        }
       }
-      return data.token as string;
+      return { token: data.token as string };
     },
   },
 
@@ -1398,9 +1408,8 @@ export const DB = {
         .update({ pago: false, pago_em: null, forma_pagamento: null })
         .eq("id", parcelaId);
       if (error) throw error;
-      // Se a parcela estava conciliada com uma linha da planilha, solta a linha
-      // (ela volta a ficar disponível na Conciliação; o caixa não muda).
-      await sb().from("transacoes_financeiras").update({ parcela_conciliada_id: null }).eq("parcela_conciliada_id", parcelaId);
+      // A linha da planilha conciliada com a parcela é solta pelo banco
+      // (gatilho da 0050), inclusive quando quem desfaz é a secretária.
       await this.atualizarStatus(contaId);
     },
 

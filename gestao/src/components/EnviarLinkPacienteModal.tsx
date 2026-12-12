@@ -50,11 +50,12 @@ export default function EnviarLinkPacienteModal({
     if (link?.chave === chave) return link.url;
     setGerando(true);
     try {
-      const token = await DB.linksPaciente.criar({
+      const { token, aviso } = await DB.linksPaciente.criar({
         pacienteId,
         orcamentoId: incluiOrc ? orcamentoId : undefined,
         anamneseId: incluiAnm ? anamnese?.id : undefined,
       });
+      if (aviso) showToast(aviso, "error");
       const url = `${window.location.origin}/p/${token}`;
       setLink({ chave, url });
       return url;
