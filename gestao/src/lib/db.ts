@@ -1478,6 +1478,29 @@ export const DB = {
       if (error) throw error;
     },
 
+    // Cobranças não canceladas de um orçamento, com quanto já foi pago em cada.
+    async ativasDoOrcamento(orcamentoId: number): Promise<{ id: number; pago: number }[]> {
+      if (semBackend()) return [];
+      const { data, error } = await sb()
+        .from("contas_receber")
+        .select("id, parcelas(valor, pago)")
+        .eq("orcamento_id", orcamentoId)
+        .neq("status", "cancelada");
+      if (error) throw error;
+      return (data ?? []).map((c: { id: number; parcelas: { valor: number; pago: boolean }[] | null }) => ({
+        id: c.id,
+        pago: (c.parcelas ?? []).filter((p) => p.pago).reduce((s, p) => s + Number(p.valor || 0), 0),
+      }));
+    },
+
+    // Cancela várias cobranças e confere que todas mudaram (RLS pode afetar 0 linhas sem erro).
+    async cancelarVarias(ids: number[]): Promise<void> {
+      if (semBackend() || ids.length === 0) return;
+      const { data, error } = await sb().from("contas_receber").update({ status: "cancelada" }).in("id", ids).select("id");
+      if (error) throw error;
+      if ((data ?? []).length !== ids.length) throw new Error("Nem todas as cobranças puderam ser canceladas.");
+    },
+
     remove: (id: number | string) => removeTable("contas_receber", id),
   },
 
