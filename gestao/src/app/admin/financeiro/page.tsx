@@ -13,6 +13,15 @@ import { hojeISO } from "@/lib/datas";
 
 const fmtData = (iso: string) => iso.split("-").reverse().join("/");
 
+// Sugestões de categoria; a pessoa pode escrever outra (fica sugerida depois que for usada).
+const CATEGORIAS_PADRAO: Record<"receita" | "despesa", string[]> = {
+  receita: ["Estética", "Clínica Geral", "Ortodontia", "Implantes", "Endodontia", "Atendimentos", "Sublocação", "Repasse de profissionais"],
+  despesa: [
+    "Insumos", "Aluguel", "Salários", "Marketing", "Impostos e Taxas", "Contas (luz, telefone, internet)",
+    "Contabilidade", "Serviços e Manutenção", "Segurança", "Outros",
+  ],
+};
+
 export default function FinanceiroPage() {
   const { showToast, confirm } = useToast();
   const veCaixa = useVeCaixa(); // secretária não vê o caixa (04/12/2026)
@@ -31,6 +40,14 @@ export default function FinanceiroPage() {
   const [valor, setValor] = useState("");
   const [categoria, setCategoria] = useState("Estética");
   const [data, setData] = useState("");
+  const categoriasSugeridas = (() => {
+    const vistas = new Set(CATEGORIAS_PADRAO[tipo]);
+    const extras = transactions
+      .filter((t) => t.tipo === tipo)
+      .map((t) => (t.categoria || "").trim())
+      .filter((c) => c && !vistas.has(c));
+    return [...CATEGORIAS_PADRAO[tipo], ...Array.from(new Set(extras)).sort((a, b) => a.localeCompare(b, "pt-BR"))];
+  })();
   const [status, setStatus] = useState<"pago" | "pendente">("pago");
   const [formaPagto, setFormaPagto] = useState("PIX");
   const [recorrente, setRecorrente] = useState(false);
@@ -102,6 +119,10 @@ export default function FinanceiroPage() {
   const handleSave = async () => {
     if (!descricao || !valor || !data) {
       showToast("Preencha todos os campos obrigatórios.", "error");
+      return;
+    }
+    if (!categoria.trim()) {
+      showToast("Escolha ou escreva a categoria.", "error");
       return;
     }
 
@@ -558,31 +579,21 @@ export default function FinanceiroPage() {
                 <div className="form-row form-row-2">
                   <div className="form-group">
                     <label className="form-label">Categoria</label>
-                    {tipo === "receita" ? (
-                      <select className="form-control" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
-                        <option value="Estética">Estética</option>
-                        <option value="Clínica Geral">Clínica Geral</option>
-                        <option value="Ortodontia">Ortodontia</option>
-                        <option value="Implantes">Implantes</option>
-                        <option value="Endodontia">Endodontia</option>
-                        <option value="Atendimentos">Atendimentos (geral)</option>
-                        <option value="Sublocação">Sublocação de sala</option>
-                        <option value="Repasse de profissionais">Repasse de profissionais (%)</option>
-                      </select>
-                    ) : (
-                      <select className="form-control" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
-                        <option value="Insumos">Insumos e Materiais</option>
-                        <option value="Aluguel">Aluguel / Condomínio</option>
-                        <option value="Salários">Salários / Comissões</option>
-                        <option value="Marketing">Marketing / Divulgação</option>
-                        <option value="Impostos e Taxas">Impostos e Taxas</option>
-                        <option value="Contas (luz, telefone, internet)">Contas (luz, telefone, internet)</option>
-                        <option value="Contabilidade">Contabilidade</option>
-                        <option value="Serviços e Manutenção">Serviços e Manutenção</option>
-                        <option value="Segurança">Segurança</option>
-                        <option value="Outros">Outras Despesas</option>
-                      </select>
-                    )}
+                    {/* escolhe da lista ou escreve uma categoria nova (pedido da Mila) */}
+                    <input
+                      type="text"
+                      className="form-control"
+                      list="fin-categorias"
+                      placeholder="Escolha da lista ou escreva…"
+                      value={categoria}
+                      onChange={(e) => setCategoria(e.target.value)}
+                      onBlur={(e) => setCategoria(e.target.value.trim())}
+                    />
+                    <datalist id="fin-categorias">
+                      {categoriasSugeridas.map((c) => (
+                        <option key={c} value={c} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="form-group">
                     <label className="form-label">Forma de Pagamento</label>

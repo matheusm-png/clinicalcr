@@ -11,12 +11,29 @@ import EmptyState from "@/components/EmptyState";
 import { situacaoValidade, imprimirRelatorioEstoque } from "@/lib/estoque/visa";
 import { hojeISO } from "@/lib/datas";
 
+// Categoria do estoque: as antigas ficam gravadas como "odontologico"/"limpeza" (e "Dentística");
+// a pessoa pode escrever qualquer outra (pedido da Mila). Tela mostra o nome bonito.
+const nomeCategoria = (c?: string) => {
+  const t = (c || "").trim();
+  const n = t.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  if (n === "odontologico" || n === "dentistica") return "Odontológico";
+  if (n === "limpeza") return "Limpeza";
+  return t || "Sem categoria";
+};
+// Ao gravar, mantém as chaves antigas para Odontológico/Limpeza (abas e cores continuam iguais).
+const chaveCategoria = (nome: string) => {
+  const exibido = nomeCategoria(nome);
+  if (exibido === "Odontológico") return "odontologico";
+  if (exibido === "Limpeza") return "limpeza";
+  return exibido;
+};
+
 export default function EstoquePage() {
   const { showToast, confirm } = useToast();
   const veCaixa = useVeCaixa(); // valores em R$ não aparecem para a secretária
   const [items, setItems] = useState<ItemEstoque[]>([]);
   const [search, setSearch] = useState("");
-  const [catFilter, setCatFilter] = useState(""); // "" | "odontologico" | "limpeza" | "baixo"
+  const [catFilter, setCatFilter] = useState(""); // "" | nome da categoria | "baixo"
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
   const [isMovModalOpen, setIsMovModalOpen] = useState(false);
 
@@ -25,7 +42,7 @@ export default function EstoquePage() {
   // Item Form State
   const [itemId, setItemId] = useState<number | null>(null);
   const [nome, setNome] = useState("");
-  const [categoria, setCategoria] = useState("odontologico");
+  const [categoria, setCategoria] = useState("Odontológico");
   const [quantidade, setQuantidade] = useState("");
   const [minimo, setMinimo] = useState("");
   const [unidade, setUnidade] = useState("unid");
@@ -59,7 +76,7 @@ export default function EstoquePage() {
     if (item) {
       setItemId(item.id ?? null);
       setNome(item.nome);
-      setCategoria(item.categoria === "Dentística" || item.categoria === "odontologico" ? "odontologico" : "limpeza");
+      setCategoria(nomeCategoria(item.categoria));
       setQuantidade(String(item.quantidade));
       setMinimo(String(item.minimo));
       setUnidade(item.unidade || "unid");
@@ -73,7 +90,7 @@ export default function EstoquePage() {
     } else {
       setItemId(null);
       setNome("");
-      setCategoria("odontologico");
+      setCategoria("Odontológico");
       setQuantidade("0");
       setMinimo("5");
       setUnidade("unid");
@@ -99,9 +116,9 @@ export default function EstoquePage() {
       nome,
       quantidade: parseInt(quantidade),
       minimo: parseInt(minimo),
-      categoria: categoria === "odontologico" ? "odontologico" : "limpeza",
+      categoria: chaveCategoria(categoria),
       fornecedor,
-      unidade,
+      unidade: unidade.trim() || "unid",
       obs,
       fabricante,
       lote,
@@ -218,19 +235,23 @@ export default function EstoquePage() {
       if (i.custoUnitario == null) { if (i.quantidade > 0) semCusto++; return; }
       const v = i.quantidade * i.custoUnitario;
       total += v;
-      const nome = i.categoria === "Dentística" || i.categoria === "odontologico" ? "Odontológico" : "Limpeza";
+      const nome = nomeCategoria(i.categoria);
       cat[nome] = (cat[nome] || 0) + v;
     });
     return { total, semCusto, porCategoria: Object.entries(cat).map(([nome, valor]) => ({ nome, valor })) };
   })();
+
+  // Abas/sugestões: Odontológico e Limpeza sempre; as escritas pela clínica entram em seguida.
+  const categoriasEstoque = Array.from(
+    new Set(["Odontológico", "Limpeza", ...items.map((i) => nomeCategoria(i.categoria)).sort((a, b) => a.localeCompare(b, "pt-BR"))]),
+  );
 
   // Filtragem
   const filteredItems = items.filter((i) => {
     const matchesSearch = !search || i.nome.toLowerCase().includes(search.toLowerCase());
     let matchesCat = true;
 
-    // Normalizar categorias antigas
-    const normCat = i.categoria === "Dentística" || i.categoria === "odontologico" ? "odontologico" : "limpeza";
+    const normCat = nomeCategoria(i.categoria);
 
     if (catFilter === "baixo") {
       matchesCat = i.quantidade <= i.minimo;
@@ -376,18 +397,15 @@ export default function EstoquePage() {
               >
                 Todos
               </button>
-              <button
-                className={`cat-tab tab-odonto ${catFilter === "odontologico" ? "active" : ""}`}
-                onClick={() => setCatFilter("odontologico")}
-              >
-                Odontológico
-              </button>
-              <button
-                className={`cat-tab tab-limpeza ${catFilter === "limpeza" ? "active" : ""}`}
-                onClick={() => setCatFilter("limpeza")}
-              >
-                Limpeza
-              </button>
+              {categoriasEstoque.map((c) => (
+                <button
+                  key={c}
+                  className={`cat-tab ${c === "Odontológico" ? "tab-odonto" : c === "Limpeza" ? "tab-limpeza" : ""} ${catFilter === c ? "active" : ""}`}
+                  onClick={() => setCatFilter(c)}
+                >
+                  {c}
+                </button>
+              ))}
               <button
                 className={`cat-tab tab-baixo ${catFilter === "baixo" ? "active" : ""}`}
                 onClick={() => setCatFilter("baixo")}
@@ -460,10 +478,12 @@ export default function EstoquePage() {
                           )}
                         </td>
                         <td>
-                          {item.categoria === "odontologico" || item.categoria === "Dentística" ? (
+                          {nomeCategoria(item.categoria) === "Odontológico" ? (
                             <span className="cat-pill cat-odonto">🦷 Odontológico</span>
-                          ) : (
+                          ) : nomeCategoria(item.categoria) === "Limpeza" ? (
                             <span className="cat-pill cat-limpeza">🧹 Limpeza</span>
+                          ) : (
+                            <span className="cat-pill">{nomeCategoria(item.categoria)}</span>
                           )}
                         </td>
                         <td>
@@ -574,14 +594,20 @@ export default function EstoquePage() {
                 <div className="form-row form-row-2">
                   <div className="form-group">
                     <label className="form-label">Categoria</label>
-                    <select
+                    <input
+                      type="text"
                       className="form-control"
+                      list="est-categorias"
+                      placeholder="Escolha da lista ou escreva…"
                       value={categoria}
                       onChange={(e) => setCategoria(e.target.value)}
-                    >
-                      <option value="odontologico">Odontológico</option>
-                      <option value="limpeza">Limpeza</option>
-                    </select>
+                      onBlur={(e) => setCategoria(e.target.value.trim())}
+                    />
+                    <datalist id="est-categorias">
+                      {categoriasEstoque.map((c) => (
+                        <option key={c} value={c} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="form-group">
                     <label className="form-label">Fornecedor</label>
@@ -629,13 +655,22 @@ export default function EstoquePage() {
                   </div>
                   <div className="form-group">
                     <label className="form-label">Unidade</label>
-                    <select className="form-control" value={unidade} onChange={(e) => setUnidade(e.target.value)}>
-                      <option value="unid">Unidade</option>
-                      <option value="pct">Pacote</option>
-                      <option value="cx">Caixa</option>
-                      <option value="fr">Frasco</option>
-                      <option value="tub">Tubo</option>
-                    </select>
+                    <input
+                      type="text"
+                      className="form-control"
+                      list="est-unidades"
+                      placeholder="Ex.: unid, cx, ml, rolo…"
+                      value={unidade}
+                      onChange={(e) => setUnidade(e.target.value)}
+                      onBlur={(e) => setUnidade(e.target.value.trim())}
+                    />
+                    <datalist id="est-unidades">
+                      {Array.from(
+                        new Set(["unid", "pct", "cx", "fr", "tub", ...items.map((i) => (i.unidade || "").trim()).filter(Boolean)]),
+                      ).map((u) => (
+                        <option key={u} value={u} />
+                      ))}
+                    </datalist>
                   </div>
                 </div>
                 {/* Controle sanitário (Vigilância Sanitária) */}

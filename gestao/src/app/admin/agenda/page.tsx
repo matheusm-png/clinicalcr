@@ -465,7 +465,7 @@ export default function AgendaPage() {
   const handleSave = async () => {
     if (modalTipo === "sublocacao") return handleSaveSublocacao();
     const ehBloqueio = modalTipo === "bloqueio";
-    if (!modalData || !modalHorario || (!ehBloqueio && (!modalPaciente.trim() || !modalProcedimento))) {
+    if (!modalData || !modalHorario || (!ehBloqueio && (!modalPaciente.trim() || !modalProcedimento.trim()))) {
       showToast(ehBloqueio ? "Informe data e horário do bloqueio." : "Preencha todos os campos obrigatórios.", "error");
       return;
     }
@@ -485,7 +485,7 @@ export default function AgendaPage() {
       paciente: ehBloqueio ? "" : (patientObj ? patientObj.nome : modalPaciente.trim().replace(/\s+/g, " ")),
       pacienteId: ehBloqueio ? undefined : (patientObj ? patientObj.id : undefined),
       telefone: ehBloqueio ? undefined : modalTelefone.trim(),
-      proc: ehBloqueio ? (modalObs || "Bloqueio") : modalProcedimento,
+      proc: ehBloqueio ? (modalObs || "Bloqueio") : modalProcedimento.trim(),
       data: modalData,
       hora: h,
       min: m,
@@ -1095,31 +1095,22 @@ export default function AgendaPage() {
                 {modalTipo === "consulta" && (
                   <div className="form-group">
                     <label className="form-label">Procedimento *</label>
-                    <select
+                    {/* escolhe da lista ou escreve livre (pedido da Mila) */}
+                    <input
+                      type="text"
                       className="form-control"
+                      list="agenda-procedimentos"
+                      placeholder="Escolha da lista ou escreva…"
                       value={modalProcedimento}
                       onChange={(e) => setModalProcedimento(e.target.value)}
-                    >
-                      <option value="">Selecionar procedimento...</option>
-                      {/* preserva valor legado fora do catálogo (ao editar) */}
-                      {modalProcedimento &&
-                        modalProcedimento !== "Consulta de Avaliação" &&
-                        modalProcedimento !== "Consulta de Retorno" &&
-                        !catalogo.some((c) => c.nome === modalProcedimento) && (
-                          <option value={modalProcedimento}>{modalProcedimento}</option>
-                        )}
-                      <optgroup label="Consultas">
-                        <option value="Consulta de Avaliação">Consulta de Avaliação</option>
-                        <option value="Consulta de Retorno">Consulta de Retorno</option>
-                      </optgroup>
-                      {catalogo.length > 0 && (
-                        <optgroup label="Catálogo de procedimentos">
-                          {catalogo.map((c) => (
-                            <option key={c.id} value={c.nome}>{c.nome}</option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
+                    />
+                    <datalist id="agenda-procedimentos">
+                      <option value="Consulta de Avaliação" />
+                      <option value="Consulta de Retorno" />
+                      {catalogo.map((c) => (
+                        <option key={c.id} value={c.nome} />
+                      ))}
+                    </datalist>
                   </div>
                 )}
                 <div className="form-row form-row-3">

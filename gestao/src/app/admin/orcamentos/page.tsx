@@ -198,6 +198,16 @@ export default function OrcamentosPage() {
     setDentesSel(new Set());
   };
 
+  // Item escrito à mão (fora do catálogo): nome e valor ficam editáveis na tabela.
+  const addItemLivre = () => {
+    const dentes = ordenarDentes(dentesSel);
+    setItens((arr) => [
+      ...arr,
+      { descricao: "", dente: dentes.join(", "), quantidade: Math.max(1, dentes.length), valorUnitario: 0 },
+    ]);
+    setDentesSel(new Set());
+  };
+
   const updateItem = (i: number, patch: Partial<OrcamentoItem>) => {
     setItens((arr) => arr.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
   };
@@ -224,6 +234,7 @@ export default function OrcamentosPage() {
   const salvar = async () => {
     if (!pacienteId) return showToast("Selecione o paciente.", "error");
     if (itens.length === 0) return showToast("Adicione ao menos um procedimento.", "error");
+    if (itens.some((it) => !it.descricao.trim())) return showToast("Escreva o nome de todos os procedimentos.", "error");
     setSalvando(true);
     try {
       const payload: Orcamento = {
@@ -529,12 +540,17 @@ export default function OrcamentosPage() {
                       ? `Adicionar procedimento — dente${dentesSel.size > 1 ? "s" : ""} ${ordenarDentes(dentesSel).join(", ")}`
                       : "Adicionar procedimento"}
                   </label>
-                  <select className="form-control" value="" onChange={(e) => { addItemCatalogo(e.target.value); e.target.value = ""; }}>
-                    <option value="">+ Escolher do catálogo…</option>
-                    {catalogo.map((c) => (
-                      <option key={c.id} value={c.id}>{c.nome} — {brl(c.preco)}</option>
-                    ))}
-                  </select>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <select className="form-control" style={{ flex: 1 }} value="" onChange={(e) => { addItemCatalogo(e.target.value); e.target.value = ""; }}>
+                      <option value="">{catalogo.length ? "+ Escolher do catálogo…" : "Catálogo vazio — use \"Escrever item\""}</option>
+                      {catalogo.map((c) => (
+                        <option key={c.id} value={c.id}>{c.nome} — {brl(c.preco)}</option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn btn-outline" style={{ whiteSpace: "nowrap" }} onClick={addItemLivre}>
+                      + Escrever item
+                    </button>
+                  </div>
                 </div>
 
                 {/* Itens */}
