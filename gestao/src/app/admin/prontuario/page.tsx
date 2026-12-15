@@ -244,7 +244,7 @@ function ProntuarioContent() {
   };
 
   const handleSaveProcedimento = async () => {
-    const semNome = procItens.findIndex((it) => !it.nome);
+    const semNome = procItens.findIndex((it) => !it.nome.trim());
     if (semNome >= 0) {
       showToast(procItens.length > 1 ? `Selecione o procedimento ${semNome + 1}.` : "Selecione um procedimento.", "error");
       return;
@@ -266,7 +266,7 @@ function ProntuarioContent() {
       ...comuns,
       // Edição é sempre de um item só: o primeiro mantém o id do registro.
       ...(editProcId && i === 0 ? { id: editProcId } : {}),
-      procedimento: it.nome,
+      procedimento: it.nome.trim(),
       dente: it.dente.trim(),
       faces: limparFaces(it.faces, dentesDoTexto(it.dente)),
       custo: it.custo ? Number(it.custo) : 0,
@@ -1182,35 +1182,36 @@ function ProntuarioContent() {
                         )}
                         <div className="form-group">
                           <label className="form-label">Procedimento *</label>
-                          <select
+                          {/* escolhe da lista ou escreve livre (pedido da Mila) */}
+                          <input
+                            type="text"
                             className="form-control"
+                            list={`pront-procs-${i}`}
+                            placeholder="Escolha da lista ou escreva…"
                             value={it.nome}
                             onChange={(e) => {
                               const nome = e.target.value;
                               const item = catalogo.find((c) => c.nome === nome);
-                              setItem(i, { nome, ...(item ? { custo: String(item.preco) } : {}) });
+                              // Preço do catálogo só entra se o valor ainda não foi digitado à mão
+                              // (vazio ou igual ao preço do item escolhido antes).
+                              const anterior = catalogo.find((c) => c.nome === it.nome);
+                              const custoLivre = !it.custo || (anterior && it.custo === String(anterior.preco));
+                              setItem(i, { nome, ...(item && custoLivre ? { custo: String(item.preco) } : {}) });
                             }}
-                          >
-                            <option value="">Selecionar...</option>
-                            {/* preserva valor legado que não esteja no catálogo (ao editar) */}
-                            {it.nome && !catalogo.some((c) => c.nome === it.nome) && (
-                              <option value={it.nome}>{it.nome}</option>
-                            )}
+                          />
+                          <datalist id={`pront-procs-${i}`}>
                             {catalogo.length > 0
                               ? catalogo.map((c) => (
-                                  <option key={c.id} value={c.nome}>
-                                    {c.nome}
-                                    {c.preco ? ` — R$ ${c.preco.toLocaleString("pt-BR")}` : ""}
-                                  </option>
+                                  <option
+                                    key={c.id}
+                                    value={c.nome}
+                                    label={c.preco ? `R$ ${c.preco.toLocaleString("pt-BR")}` : undefined}
+                                  />
                                 ))
                               : ["Restauração", "Extração", "Canal (Endodontia)", "Implante", "Ortodontia", "Prótese", "Clareamento"].map(
-                                  (n) => (
-                                    <option key={n} value={n}>
-                                      {n}
-                                    </option>
-                                  ),
+                                  (n) => <option key={n} value={n} />,
                                 )}
-                          </select>
+                          </datalist>
                           {catalogo.length === 0 && i === 0 && (
                             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
                               Importe o catálogo padrão em Catálogo para ter preços sugeridos.

@@ -335,7 +335,7 @@ export default function PacientesPage() {
 
     const paciente: Paciente = {
       ...(editingId ? { id: editingId } : {}),
-      nome, nascimento, cpf, tel, plano,
+      nome, nascimento, cpf, tel, plano: plano.trim() || "Particular",
       status: statusPac,
       sexo, estadoCivil, rg, orgaoEmissor, email,
       contatoEmergencia, telEmergencia,
@@ -898,15 +898,23 @@ export default function PacientesPage() {
                       </div>
                       <div className="form-group">
                         <label className="form-label">Plano de Saúde</label>
-                        <select
+                        {/* escolhe da lista ou escreve outro plano (pedido da Mila) */}
+                        <input
+                          type="text"
                           className="form-control"
+                          list="pac-planos"
+                          placeholder="Escolha da lista ou escreva…"
                           value={plano}
                           onChange={(e) => setPlano(e.target.value)}
-                        >
-                          <option value="Particular">Particular</option>
-                          <option value="Unimed">Unimed</option>
-                          <option value="Bradesco Saúde">Bradesco Saúde</option>
-                        </select>
+                          onBlur={(e) => setPlano(e.target.value.trim())}
+                        />
+                        <datalist id="pac-planos">
+                          {Array.from(
+                            new Set(["Particular", "Unimed", "Bradesco Saúde", ...patients.map((p) => (p.plano || "").trim()).filter(Boolean)]),
+                          ).map((pl) => (
+                            <option key={pl} value={pl} />
+                          ))}
+                        </datalist>
                       </div>
                       <div className="form-group">
                         <label className="form-label">Situação</label>
