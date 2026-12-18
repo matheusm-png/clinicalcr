@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DB } from "@/lib/db";
-import { Anexo } from "@/lib/types";
+import { Anexo, Paciente } from "@/lib/types";
+import AntesDepois from "@/components/AntesDepois";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
 
@@ -12,6 +13,7 @@ const CATEGORIAS: { valor: Categoria; label: string }[] = [
   { valor: "foto", label: "Foto" },
   { valor: "raio-x", label: "Raio-X" },
   { valor: "documento", label: "Documento" },
+  { valor: "antes-depois", label: "Antes e depois" },
   { valor: "outro", label: "Outro" },
 ];
 
@@ -25,7 +27,7 @@ function tamanhoLegivel(bytes?: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function AnexosTab({ pacienteId, autor }: { pacienteId: number; autor?: string }) {
+export default function AnexosTab({ pacienteId, autor, paciente }: { pacienteId: number; autor?: string; paciente?: Paciente }) {
   const { showToast, confirm } = useToast();
   const [lista, setLista] = useState<Anexo[]>([]);
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
@@ -37,6 +39,7 @@ export default function AnexosTab({ pacienteId, autor }: { pacienteId: number; a
   const [enviando, setEnviando] = useState(false);
   const [arrastando, setArrastando] = useState(false);
   const [preview, setPreview] = useState<{ anexo: Anexo; url: string } | null>(null);
+  const [antesDepois, setAntesDepois] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -146,6 +149,11 @@ export default function AnexosTab({ pacienteId, autor }: { pacienteId: number; a
       {/* Área de upload */}
       <div style={{ marginBottom: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+          {paciente && (
+            <button className="btn btn-primary btn-sm" style={{ order: 2, marginLeft: "auto" }} onClick={() => setAntesDepois(true)} disabled={!clinicaId}>
+              Antes e depois
+            </button>
+          )}
           <label className="form-label" style={{ margin: 0 }}>Categoria do anexo</label>
           <select
             className="form-control"
@@ -318,6 +326,18 @@ export default function AnexosTab({ pacienteId, autor }: { pacienteId: number; a
             </div>
           </div>
         </div>
+      )}
+
+      {antesDepois && paciente && (
+        <AntesDepois
+          paciente={paciente}
+          clinicaId={clinicaId}
+          autor={autor}
+          fotos={lista}
+          thumbs={thumbs}
+          onClose={() => setAntesDepois(false)}
+          onSalvo={load}
+        />
       )}
 
       {/* Modal de preview de imagem */}

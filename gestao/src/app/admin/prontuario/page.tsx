@@ -718,7 +718,7 @@ function ProntuarioContent() {
 
           {activeTab === "arquivos" && (
             <div className="tab-panel active">
-              <AnexosTab pacienteId={paciente.id!} autor={autorAtual} />
+              <AnexosTab pacienteId={paciente.id!} autor={autorAtual} paciente={paciente} />
             </div>
           )}
 

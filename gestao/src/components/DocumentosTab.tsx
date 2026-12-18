@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DB } from "@/lib/db";
-import { Documento, Clinica, Paciente, ModeloDoc, Medicamento } from "@/lib/types";
-import { MODELOS, montarHtmlImpressao, aplicarPlaceholders } from "@/lib/documentos/modelos";
+import { Documento, Clinica, Paciente, ModeloDoc, Medicamento, Profissional } from "@/lib/types";
+import { MODELOS, montarHtmlImpressao, montarHtmlTimbrado, aplicarPlaceholders, PAPEIS, PapelTimbrado } from "@/lib/documentos/modelos";
 import { MEDICAMENTOS_BASE, linhaPrescricao } from "@/lib/receituario/medicamentos";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
@@ -43,10 +43,18 @@ export default function DocumentosTab({
   const [salvando, setSalvando] = useState(false);
   const padRef = useRef<SignaturePadHandle>(null);
 
+  // Impressão: papel timbrado (150×210) ou A4 simples; quem assina (nome + CRO).
+  const [profs, setProfs] = useState<Profissional[]>([]);
+  const [imprimindo, setImprimindo] = useState<Documento | null>(null);
+  const [papel, setPapel] = useState<PapelTimbrado | "a4">("dra-lara");
+  const [profId, setProfId] = useState<string>("");
+  const [soTexto, setSoTexto] = useState(false);
+
   useEffect(() => {
     (async () => {
-      const [c, ms, meds] = await Promise.all([DB.clinica.get(), DB.modelosDocumento.list(), DB.medicamentos.list()]);
+      const [c, ms, meds, ps] = await Promise.all([DB.clinica.get(), DB.modelosDocumento.list(), DB.medicamentos.list(), DB.profissionais.list(true)]);
       setClinica(c);
+      setProfs(ps.filter((p) => p.tipo !== "sublocatario"));
       setModelos(ms.filter((m) => m.ativo !== false));
       setMedicamentos(meds.filter((m) => m.ativo !== false));
       await load();
@@ -156,16 +164,42 @@ export default function DocumentosTab({
     }
   };
 
-  // Abre a janela de impressão com HTML A4 autossuficiente (vira PDF no diálogo).
-  const imprimir = (d: Documento) => {
+  // Escolha do papel e de quem assina; a última escolha fica lembrada neste aparelho.
+  const abrirImpressao = (d: Documento) => {
+    let salvo: { papel?: PapelTimbrado | "a4"; soTexto?: boolean } = {};
+    try { salvo = JSON.parse(localStorage.getItem("lcr.impressao") || "{}"); } catch {}
+    const porAutor = profs.find((p) => d.autor && p.nome && d.autor.toLowerCase().includes(p.nome.split(" ")[0].toLowerCase()));
+    const prof = porAutor ?? (profs.length === 1 ? profs[0] : undefined);
+    setProfId(prof?.id != null ? String(prof.id) : "");
+    setPapel(salvo.papel ?? (prof && /lara/i.test(prof.nome) ? "dra-lara" : "clinica"));
+    setSoTexto(!!salvo.soTexto);
+    setImprimindo(d);
+  };
+
+  // Abre a janela de impressão com HTML autossuficiente (vira PDF no diálogo).
+  const imprimir = () => {
+    const d = imprimindo;
+    if (!d) return;
     const win = window.open("", "_blank", "width=820,height=900");
     if (!win) {
       showToast("Permita pop-ups para imprimir/gerar o PDF.", "error");
       return;
     }
-    win.document.write(montarHtmlImpressao(d, clinica));
+    const prof = profs.find((p) => String(p.id) === profId);
+    try { localStorage.setItem("lcr.impressao", JSON.stringify({ papel, soTexto })); } catch {}
+    win.document.write(
+      papel === "a4"
+        ? montarHtmlImpressao({ ...d, autor: prof?.nome || d.autor }, clinica)
+        : montarHtmlTimbrado(d, {
+            papel,
+            origem: window.location.origin,
+            soTexto,
+            profissional: prof ? { nome: prof.nome, cro: prof.cro || undefined } : undefined,
+          }),
+    );
     win.document.close();
     win.focus();
+    setImprimindo(null);
   };
 
   return (
@@ -204,13 +238,54 @@ export default function DocumentosTab({
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button className="btn btn-primary btn-sm" onClick={() => imprimir(d)}>Imprimir / PDF</button>
+                  <button className="btn btn-primary btn-sm" onClick={() => abrirImpressao(d)}>Imprimir / PDF</button>
                   <button className="btn btn-outline btn-sm" onClick={() => editar(d)}>Editar</button>
                   <button className="btn btn-outline btn-sm" style={{ color: "var(--danger)", borderColor: "rgba(239,68,68,0.2)" }} onClick={() => remover(d)}>Remover</button>
                 </div>
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Escolha do papel */}
+      {imprimindo && (
+        <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setImprimindo(null)}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <span className="modal-title">Imprimir — {imprimindo.titulo}</span>
+              <button className="modal-close" onClick={() => setImprimindo(null)}>&times;</button>
+            </div>
+            <div className="modal-body">
+              <div className="form-group">
+                <label className="form-label">Papel</label>
+                <select className="form-control" value={papel} onChange={(e) => setPapel(e.target.value as PapelTimbrado | "a4")}>
+                  {PAPEIS.map((p) => <option key={p.id} value={p.id}>Timbrado 15×21 cm — {p.nome}</option>)}
+                  <option value="a4">A4 simples (sem timbrado)</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Quem assina</label>
+                <select className="form-control" value={profId} onChange={(e) => setProfId(e.target.value)}>
+                  <option value="">{imprimindo.autor ? `${imprimindo.autor} (sem CRO)` : "— sem nome —"}</option>
+                  {profs.map((p) => <option key={p.id} value={p.id}>{p.nome}{p.cro ? ` · CRO ${p.cro}` : " · sem CRO cadastrado"}</option>)}
+                </select>
+                {papel === "dra-lara" && profId && !/lara/i.test(profs.find((p) => String(p.id) === profId)?.nome || "") && (
+                  <small style={{ color: "var(--warning)", fontSize: 11 }}>Esse papel já traz o nome e o CRO da Dra. Lara no topo.</small>
+                )}
+              </div>
+              {papel !== "a4" && (
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+                  <input type="checkbox" checked={soTexto} onChange={(e) => setSoTexto(e.target.checked)} />
+                  Só o texto (vou imprimir no bloco de papel já timbrado)
+                </label>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-outline" onClick={() => setImprimindo(null)}>Cancelar</button>
+              <button className="btn btn-primary" onClick={imprimir}>Abrir impressão</button>
+            </div>
+          </div>
         </div>
       )}
 

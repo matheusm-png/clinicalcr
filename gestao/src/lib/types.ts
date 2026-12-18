@@ -279,7 +279,7 @@ export interface Anexo {
   path: string;        // caminho no Storage
   tipo?: string;       // mime type
   tamanho?: number;    // bytes
-  categoria: 'foto' | 'raio-x' | 'documento' | 'outro';
+  categoria: 'foto' | 'raio-x' | 'documento' | 'antes-depois' | 'outro';
   autor?: string;
   criadoEm?: string;
 }

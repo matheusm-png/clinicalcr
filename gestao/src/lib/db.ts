@@ -1858,6 +1858,14 @@ export const DB = {
       if (error) throw error;
     },
 
+    // Baixa o arquivo como Blob (canvas do antes/depois: evita "taint" de CORS).
+    async baixar(path: string): Promise<Blob> {
+      if (semBackend()) throw new Error("Supabase não configurado.");
+      const { data, error } = await sb().storage.from("anexos").download(path);
+      if (error || !data) throw error ?? new Error("Arquivo não encontrado.");
+      return data;
+    },
+
     // URL temporária assinada (bucket é privado).
     async signedUrl(path: string, segundos = 3600): Promise<string | null> {
       if (semBackend()) return null;
