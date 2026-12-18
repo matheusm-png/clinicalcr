@@ -27,11 +27,15 @@ type Sugestao = { t: TransacaoFinanceira; pontos: number; motivo: string };
 const partesNome = (nome?: string) =>
   nomeNormalizado(nome).split(" ").filter((p) => p.length >= 3 && !["dos", "das", "de", "da", "do"].includes(p));
 
-function sugestoes(pend: Pendente, livres: TransacaoFinanceira[]): Sugestao[] {
+// "Não é este": par parcela×linha recusado à mão (guardado nas preferências do usuário).
+const chaveRecusa = (parcelaId: number, transacaoId: number) => `${parcelaId}:${transacaoId}`;
+
+function sugestoes(pend: Pendente, livres: TransacaoFinanceira[], recusas: Set<string>): Sugestao[] {
   const dia = (pend.parcela.pagoEm || "").slice(0, 10);
   if (!dia) return [];
   const partes = partesNome(pend.paciente?.nome);
   return livres
+    .filter((t) => !recusas.has(chaveRecusa(pend.parcela.id!, t.id!)))
     .filter((t) => Math.abs(t.valor - pend.parcela.valor) < 0.005 && diasEntre(t.data, dia) <= 3)
     .map((t) => {
       const desc = nomeNormalizado(t.descricao);
@@ -53,9 +57,17 @@ export default function ConciliacaoPage() {
   const [carregando, setCarregando] = useState(true);
   const [ocupado, setOcupado] = useState<number | "auto" | null>(null);
   const [escolha, setEscolha] = useState<Record<number, string>>({}); // parcelaId → transacaoId escolhida à mão
+  const [recusas, setRecusas] = useState<Set<string>>(new Set());
 
   const load = async () => {
-    const [t, c, p] = await Promise.all([DB.financeiro.list(), DB.contas.list(), DB.pacientes.list({ comLixeira: true })]);
+    const [t, c, p, prefs] = await Promise.all([
+      DB.financeiro.list(),
+      DB.contas.list(),
+      DB.pacientes.list({ comLixeira: true }),
+      DB.preferencias.get().catch(() => ({} as Record<string, unknown>)),
+    ]);
+    const r = prefs.conciliacao_nao_e;
+    setRecusas(new Set(Array.isArray(r) ? r.map(String) : []));
     setCaixa(t);
     setContas(c);
     setPacientes(p);
@@ -96,14 +108,14 @@ export default function ConciliacaoPage() {
     const usadas = new Set<number>();
     const out: { parcelaId: number; transacaoId: number }[] = [];
     pendentes.forEach((pend) => {
-      const s = sugestoes(pend, livres).filter((x) => x.pontos >= 5 && !usadas.has(x.t.id!));
+      const s = sugestoes(pend, livres, recusas).filter((x) => x.pontos >= 5 && !usadas.has(x.t.id!));
       if (s.length === 1) {
         usadas.add(s[0].t.id!);
         out.push({ parcelaId: pend.parcela.id!, transacaoId: s[0].t.id! });
       }
     });
     return out;
-  }, [pendentes, livres]);
+  }, [pendentes, livres, recusas]);
 
   const conciliar = async (parcelaId: number, transacaoId: number) => {
     setOcupado(parcelaId);
@@ -117,6 +129,22 @@ export default function ConciliacaoPage() {
       setOcupado(null);
     }
   };
+
+  const salvarRecusas = async (novo: Set<string>, ok: string) => {
+    const antes = recusas;
+    setRecusas(novo);
+    try {
+      await DB.preferencias.salvar({ conciliacao_nao_e: [...novo] });
+      showToast(ok, "success");
+    } catch {
+      setRecusas(antes);
+      showToast("Não foi possível guardar. Tente de novo.", "error");
+    }
+  };
+  const naoEEste = (parcelaId: number, transacaoId: number) =>
+    salvarRecusas(new Set(recusas).add(chaveRecusa(parcelaId, transacaoId)), "Sugestão descartada para este pagamento.");
+  const reverRecusas = (parcelaId: number) =>
+    salvarRecusas(new Set([...recusas].filter((k) => !k.startsWith(`${parcelaId}:`))), "Sugestões descartadas voltaram.");
 
   const conciliarCertos = async () => {
     if (!(await confirm(`Conciliar automaticamente ${certos.length} pagamento(s) com par certo (mesmo dia, mesmo valor e nome do paciente na linha da planilha)?`, { okLabel: "Conciliar" }))) return;
@@ -220,7 +248,8 @@ export default function ConciliacaoPage() {
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {pendentes.map((pend) => {
                 const p = pend.parcela;
-                const sug = sugestoes(pend, livres);
+                const sug = sugestoes(pend, livres, recusas);
+                const nRecusadas = [...recusas].filter((k) => k.startsWith(`${p.id}:`)).length;
                 const mesmoMes = livres
                   .filter((t) => p.pagoEm && diasEntre(t.data, p.pagoEm.slice(0, 10)) <= 20)
                   .sort((a, b) => a.data.localeCompare(b.data));
@@ -240,7 +269,9 @@ export default function ConciliacaoPage() {
                     </div>
                     <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
                       {sug.length === 0 ? (
-                        <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Nenhuma linha do caixa com o mesmo valor até 3 dias de diferença.</div>
+                        <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                          {nRecusadas ? "Nenhuma outra sugestão." : "Nenhuma linha do caixa com o mesmo valor até 3 dias de diferença."}
+                        </div>
                       ) : (
                         sug.slice(0, 3).map((s) => (
                           <div key={s.t.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: "var(--bg2)", borderRadius: 8, padding: "8px 10px", fontSize: 13 }}>
@@ -248,11 +279,21 @@ export default function ConciliacaoPage() {
                               <strong>{dataBR(s.t.data)}</strong> · {s.t.descricao} · {brl(s.t.valor)}
                               <span style={{ color: "var(--text-muted)", fontSize: 12 }}> — {s.motivo}</span>
                             </span>
-                            <button className="btn btn-primary btn-sm" disabled={ocupado !== null} onClick={() => conciliar(p.id!, s.t.id!)}>
-                              É este
-                            </button>
+                            <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                              <button className="btn btn-outline btn-sm" disabled={ocupado !== null} onClick={() => naoEEste(p.id!, s.t.id!)}>
+                                Não é este
+                              </button>
+                              <button className="btn btn-primary btn-sm" disabled={ocupado !== null} onClick={() => conciliar(p.id!, s.t.id!)}>
+                                É este
+                              </button>
+                            </span>
                           </div>
                         ))
+                      )}
+                      {nRecusadas > 0 && (
+                        <button type="button" style={{ alignSelf: "flex-start", fontSize: 12, padding: 0, background: "none", border: "none", color: "var(--primary)", textDecoration: "underline", cursor: "pointer" }} onClick={() => reverRecusas(p.id!)}>
+                          Rever {nRecusadas} sugestão(ões) descartada(s)
+                        </button>
                       )}
                       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12.5 }}>
                         <span style={{ color: "var(--text-muted)" }}>Outra linha (até 20 dias):</span>

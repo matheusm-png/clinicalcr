@@ -6,7 +6,7 @@ import { DB, usuarioAtual } from "@/lib/db";
 import { Agendamento, CobrancaSublocacao, Marcador, Profissional } from "@/lib/types";
 import { FORMAS_PAGAMENTO } from "@/lib/dinheiro";
 import QRCode from "qrcode";
-import { minutosEntre, valorSugerido, arredondaBloco, PrecosSub } from "@/lib/sublocacao";
+import { minutosEntre, valorSugerido, tempoCobrado, PrecosSub, PRECO_PADRAO } from "@/lib/sublocacao";
 import Topbar from "@/components/Topbar";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
@@ -322,7 +322,7 @@ export default function SublocacaoPage() {
   };
   const abrirCheckOut = (a: Agendamento) => {
     const s = sugestao(a);
-    setValorTxt(s.valor != null ? String(s.valor).replace(".", ",") : "");
+    setValorTxt(String(s.valor).replace(".", ","));
     setSaindo(a);
   };
   const confirmarCheckOut = async () => {
@@ -336,8 +336,8 @@ export default function SublocacaoPage() {
       await DB.agendamentos.registrarUso(saindo.id!, {
         checkoutEm: new Date().toISOString(),
         sublocacaoValor: valor,
-        // Por hora, a reserva passa a durar o tempo real (em blocos de 30 min); turno/diária mantêm a janela.
-        ...(porHora ? { dur: arredondaBloco(usados) } : {}),
+        // Por hora, a reserva passa a durar o tempo cobrado (exato, mín. 1 h); turno/diária mantêm a janela.
+        ...(porHora ? { dur: tempoCobrado(usados) } : {}),
       });
       setSaindo(null);
       await carregar();
@@ -610,9 +610,9 @@ export default function SublocacaoPage() {
                       <tr key={p.id}>
                         <td><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: "50%", background: p.cor, marginRight: 8 }} /><strong>{p.nome}</strong></td>
                         <td>{p.telefone || "—"}</td>
-                        <td>{p.precoHora != null ? brl(p.precoHora) : "—"}</td>
-                        <td>{p.precoTurno != null ? brl(p.precoTurno) : "—"}</td>
-                        <td>{p.precoDiaria != null ? brl(p.precoDiaria) : "—"}</td>
+                        <td>{brl(p.precoHora ?? PRECO_PADRAO.hora)}{p.precoHora == null && <small style={{ color: "var(--text-muted)" }}> padrão</small>}</td>
+                        <td>{brl(p.precoTurno ?? PRECO_PADRAO.turno)}{p.precoTurno == null && <small style={{ color: "var(--text-muted)" }}> padrão</small>}</td>
+                        <td>{brl(p.precoDiaria ?? PRECO_PADRAO.diaria)}{p.precoDiaria == null && <small style={{ color: "var(--text-muted)" }}> padrão</small>}</td>
                         <td><span className={`badge ${p.ativo ? "badge-success" : "badge-warning"}`}>{p.ativo ? "Ativo" : "Inativo"}</span></td>
                         <td><button className="btn btn-outline btn-sm" onClick={() => abrirParceiro(p)}>Editar</button></td>
                       </tr>
@@ -817,7 +817,7 @@ export default function SublocacaoPage() {
                     Tempo de uso: <strong>{Math.floor(usados / 60)}h{String(usados % 60).padStart(2, "0")}</strong> · {MOD_LABEL[saindo.sublocacaoModalidade ?? "hora"]} · sala {sala(saindo.marcadorId)?.nome ?? "—"}
                   </p>
                   <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 12 }}>
-                    {s.valor != null ? `Sugestão: ${brl(s.valor)} (${s.detalhe}).` : s.detalhe} Tempo cobrado em blocos de 30 min.
+                    Sugestão: {brl(s.valor)} ({s.detalhe}). Cobrado pelo tempo exato, mínimo de 1 hora.
                   </p>
                   <div className="form-group">
                     <label className="form-label">Valor do uso (R$) *</label>
@@ -858,9 +858,9 @@ export default function SublocacaoPage() {
                 </div>
                 {podeEditarPreco ? (
                   <div className="form-row form-row-3" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
-                    <div className="form-group"><label className="form-label">Hora (R$)</label><input className="form-control" inputMode="decimal" value={fHora} onChange={(e) => setFHora(e.target.value)} /></div>
-                    <div className="form-group"><label className="form-label">Turno (R$)</label><input className="form-control" inputMode="decimal" value={fTurno} onChange={(e) => setFTurno(e.target.value)} /></div>
-                    <div className="form-group"><label className="form-label">Diária (R$)</label><input className="form-control" inputMode="decimal" value={fDiaria} onChange={(e) => setFDiaria(e.target.value)} /></div>
+                    <div className="form-group"><label className="form-label">Hora (R$)</label><input className="form-control" inputMode="decimal" value={fHora} onChange={(e) => setFHora(e.target.value)} placeholder={`padrão ${PRECO_PADRAO.hora}`} /></div>
+                    <div className="form-group"><label className="form-label">Turno (R$)</label><input className="form-control" inputMode="decimal" value={fTurno} onChange={(e) => setFTurno(e.target.value)} placeholder={`padrão ${PRECO_PADRAO.turno}`} /></div>
+                    <div className="form-group"><label className="form-label">Diária (R$)</label><input className="form-control" inputMode="decimal" value={fDiaria} onChange={(e) => setFDiaria(e.target.value)} placeholder={`padrão ${PRECO_PADRAO.diaria}`} /></div>
                   </div>
                 ) : (
                   <p style={{ fontSize: 12, color: "var(--text-muted)" }}>Preços só podem ser alterados pela administração.</p>

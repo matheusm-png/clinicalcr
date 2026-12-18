@@ -167,3 +167,80 @@ export function montarHtmlImpressao(doc: Documento, clinica: Clinica | null): st
   </div>
 </body></html>`;
 }
+
+// ─── Papel timbrado da clínica (150 × 210 mm) ───────────────────────────
+// Artes enviadas pela Mila em 16/12/2026 (PDFs "receituario 150x210"), convertidas
+// em imagem de 300 dpi em public/assets/receituario/. "dra-lara" já traz nome + CRO
+// no topo; "clinica" traz só o logo (o nome e o CRO de quem assina saem embaixo).
+export type PapelTimbrado = "dra-lara" | "clinica";
+export const PAPEIS: { id: PapelTimbrado; nome: string; arquivo: string }[] = [
+  { id: "dra-lara", nome: "Dra. Lara Camila (com CRO no topo)", arquivo: "/assets/receituario/papel-dra-lara.jpg" },
+  { id: "clinica", nome: "Clínica LCR (só o logo)", arquivo: "/assets/receituario/papel-clinica.jpg" },
+];
+
+export function montarHtmlTimbrado(
+  doc: Documento,
+  opts: {
+    papel: PapelTimbrado;
+    origem: string; // location.origin (a janela de impressão nasce em about:blank)
+    soTexto?: boolean; // papel já impresso: não imprime o fundo
+    profissional?: { nome: string; cro?: string };
+  },
+): string {
+  const papel = PAPEIS.find((p) => p.id === opts.papel) ?? PAPEIS[0];
+  const fundo = opts.soTexto ? "" : `<img class="fundo" src="${opts.origem}${papel.arquivo}" alt="" />`;
+  const nome = opts.profissional?.nome || doc.autor || "";
+  const cro = opts.profissional?.cro ? `CRO ${opts.profissional.cro}` : "";
+  const assinatura = doc.assinatura
+    ? `<img src="${doc.assinatura}" alt="assinatura" class="ass-img" />`
+    : `<div class="ass-espaco"></div>`;
+
+  // Áreas livres da arte (medidas no PDF): topo ocupado até ~30 mm (logo/nome);
+  // a partir de ~148 mm o dente ocupa a metade esquerda e de ~176 mm vem a faixa
+  // do rodapé. O texto corre de 36 mm a 146 mm; a assinatura fica à direita.
+  // thead/tfoot vazios se repetem em cada folha e guardam essas margens.
+  return `<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8" />
+<title>${esc(doc.titulo)}</title>
+<style>
+  @page { size: 150mm 210mm; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "Helvetica Neue", Arial, sans-serif; color: #1d2b2b; background: #e9eeee; }
+  .folha { position: relative; width: 150mm; min-height: 210mm; margin: 0 auto; background: #fff; }
+  .fundo { position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: 150mm; height: 210mm; z-index: 0; }
+  table.miolo { position: relative; z-index: 1; width: 100%; border-collapse: collapse; }
+  .topo { height: 36mm; }
+  .base { height: 64mm; }
+  td.corpo { padding: 0 14mm; vertical-align: top; }
+  h1 { font-size: 12.5pt; text-align: center; letter-spacing: 1.5px; text-transform: uppercase; color: #2a8a87; margin: 0 0 6mm; font-weight: 600; }
+  .conteudo { font-size: 10.5pt; line-height: 1.65; white-space: pre-wrap; }
+  .assinatura { margin: 8mm 0 0 auto; width: 70mm; text-align: center; page-break-inside: avoid; }
+  .ass-img { height: 16mm; max-width: 66mm; display: block; margin: 0 auto 1mm; }
+  .ass-espaco { height: 14mm; }
+  .assinatura .linha { border-top: 0.3mm solid #1d2b2b; padding-top: 1.5mm; font-size: 9.5pt; }
+  .assinatura .cro { font-size: 8.5pt; color: #2a8a87; margin-top: 0.5mm; }
+  .print-btn { position: fixed; top: 12px; right: 12px; z-index: 5; background: #2a8a87; color: #fff; border: 0;
+    padding: 10px 18px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+  @media print { body { background: #fff; } .print-btn { display: none; } .folha { margin: 0; } }
+</style></head>
+<body>
+  <button class="print-btn" onclick="window.print()">Imprimir / Salvar PDF</button>
+  <div class="folha">
+    ${fundo}
+    <table class="miolo">
+      <thead><tr><td><div class="topo"></div></td></tr></thead>
+      <tfoot><tr><td><div class="base"></div></td></tr></tfoot>
+      <tbody><tr><td class="corpo">
+        <h1>${esc(doc.titulo)}</h1>
+        <div class="conteudo">${esc(doc.conteudo)}</div>
+        <div class="assinatura">
+          ${assinatura}
+          <div class="linha">${esc(nome || "Cirurgião(ã)-Dentista")}</div>
+          ${cro ? `<div class="cro">${esc(cro)}</div>` : ""}
+        </div>
+      </td></tr></tbody>
+    </table>
+  </div>
+</body></html>`;
+}
