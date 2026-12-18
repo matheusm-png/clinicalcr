@@ -17,7 +17,7 @@ App de gestão da Clínica LCR (Next.js 16 + Supabase + Vercel). Cliente: Dra. L
 | 4 | Pedidos rápidos (alerta de saúde, lixeira, resumo do dia, patrimônio) | ✅ publicada | `cf1d567` |
 | 5 | Agenda e Orçamento prontos para uso | ✅ publicada (sem teste nas telas; migration 0047 aplicada) | ver `git log` |
 | 6 | Sublocação completa (check-in/out, cobrança, QR) | ✅ publicada (0048 + 0049; sem teste nas telas nem cobrança real) | ver `git log` |
-| **7** | **Antes/depois e receituário próprio** | ⏳ **PRÓXIMA** — depende de material da Mila/cunhado | — |
+| 7 | Antes/depois e receituário próprio | ✅ publicada 18/12 (7A completo; 7B: papel timbrado + quem assina; sem modelos/medicamentos do cunhado, que não existem) | `1622ba9` |
 | 8 | Robustez e acabamentos | 🟡 itens 1–7 publicados (0050; sem teste nas telas); falta 8 (comissão por vigência, depende da Mila) e 9 (escala) | ver `git log` |
 
 ## O que já existe (não refazer)
@@ -100,7 +100,7 @@ Crie dados **"ZZ"** (paciente "ZZ Teste"): renomear o paciente e reabrir a consu
 - **Regra de divulgação (CFO 196/2019 — termo de consentimento assinado):** o app já guarda `pacientes.autoriza_imagem` (resposta do paciente no link `/p/[token]`). **Exportar "para redes sociais" fica bloqueado se `autorizaImagem !== true`**, com o motivo na tela e atalho para enviar o link de assinatura (`EnviarLinkPacienteModal`); **salvar no prontuário/uso clínico** continua liberado. Registrar em `DB.auditoria.registrar("exportacao", "paciente", id, "antes/depois")`. Sem preço/promoção na imagem. **Confirmar com CFO/advogado** o efeito da LGPD antes de a clínica postar.
 - **Testar:** gerar duas imagens de teste no navegador (canvas), montar, exportar e conferir dimensões; paciente "ZZ" sem autorização → exportação bloqueada; com autorização → libera.
 
-**7A feito em 18/12/2026 (sem commit; sem teste com login):** `components/AntesDepois.tsx` (botão "Antes e depois" na aba Arquivos; `AnexosTab` recebe `paciente`), `DB.anexos.baixar`, categoria `antes-depois` no tipo `Anexo`. Escolher foto do paciente ou enviar nova (vira anexo "Foto", convertida por `comprimirImagem`), arrastar + zoom por foto, lado a lado / empilhado / comparar (divisória), rótulo com data editável, logo `/assets/logo-lcr.png`, 1080×1080 ou 1080×1350, tela cheia, salvar no prontuário, baixar (uso clínico, livre) e exportar p/ redes (só com `autorizaImagem === true`; senão atalho p/ o link). Exportações vão para `auditoria`.
+**7A publicado em 18/12/2026 (testado nas telas com paciente ZZ, apagado; falta testar exportação com paciente autorizado e foto HEIC/celular):** `components/AntesDepois.tsx` (botão "Antes e depois" na aba Arquivos; `AnexosTab` recebe `paciente`), `DB.anexos.baixar`, categoria `antes-depois` no tipo `Anexo`. Escolher foto do paciente ou enviar nova (vira anexo "Foto", convertida por `comprimirImagem`), arrastar + zoom por foto, lado a lado / empilhado / comparar (divisória), rótulo com data editável, logo `/assets/logo-lcr.png`, 1080×1080 ou 1080×1350, tela cheia, salvar no prontuário, baixar (uso clínico, livre) e exportar p/ redes (só com `autorizaImagem === true`; senão atalho p/ o link). Exportações vão para `auditoria`.
 
 ### 7B — Receituário no modelo da clínica (`components/DocumentosTab.tsx`, `lib/documentos/modelos.ts`, `lib/receituario/medicamentos.ts`)
 - **Hoje:** `MODELOS` (receituário, atestado, declaração, termo, em branco) geram texto; `montarHtmlImpressao` imprime A4 com cabeçalho simples (nome/endereço da clínica) e assinatura desenhada; modelos próprios em `modelos_documento` com placeholders `{{paciente}} {{cpf}} {{cidade}} {{data}} {{dataExtenso}} {{clinica}}` (`aplicarPlaceholders`); medicamentos: base em código (15) + `medicamentos` (nome, posologia, ativo).
@@ -128,7 +128,7 @@ Crie dados **"ZZ"** (paciente "ZZ Teste"): renomear o paciente e reabrir a consu
 
 **Pronto quando:** secretária não consegue abrir telas de caixa nem por endereço; nenhuma escrita no banco falha em silêncio; pagamento online leva nome/telefone e entra na lista única de formas.
 
-## 💬 Respostas da Mila (16/12/2026) e o que já virou código (17/12, sem commit)
+## 💬 Respostas da Mila (16/12/2026) e o que já virou código (publicado em 18/12/2026, commit 1622ba9)
 
 - **Sublocação:** R$ 50/h, R$ 200 turno, R$ 400 diária, **igual para todos** → `PRECO_PADRAO` em `lib/sublocacao.ts` (preço no cadastro do parceiro, se houver, tem prioridade). **Tempo exato, minuto a minuto, mínimo 1 h** (extra de turno/diária também por minuto). Hoje **não há sublocatários**.
 - **InfiniteTag:** `$lcamilamm` (ainda NÃO cadastrada em Configurações › Minha Clínica). Ela comentou "precisamos mudar o CEP" (não ficou claro de quê: InfinitePay, papel timbrado ou cadastro).
